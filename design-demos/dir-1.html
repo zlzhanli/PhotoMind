@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8" />
+<title>PhotoMind 方向一 先看清楚</title>
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=Public+Sans:wght@400;600;700&display=swap" rel="stylesheet" />
+<style>
+  html, body { margin: 0; background: #C9CDD1; }
+  button, input { font-family: inherit; }
+  button { cursor: pointer; }
+  img { display: block; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const iosFrameStyles = {
+  wrapper: { display: 'inline-block', padding: 12, background: '#000', borderRadius: 60, boxShadow: '0 0 0 2px #1f2937, 0 20px 60px rgba(0,0,0,0.3)', position: 'relative' },
+  screen: { position: 'relative', borderRadius: 48, overflow: 'hidden', background: '#fff' },
+  statusBar: { position: 'absolute', top: 0, left: 0, right: 0, height: 54, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 32px', fontSize: 16, fontWeight: 600, fontFamily: '-apple-system, "SF Pro Text", sans-serif', zIndex: 20, pointerEvents: 'none' },
+  dynamicIsland: { position: 'absolute', top: 12, left: '50%', transform: 'translateX(-50%)', width: 124, height: 36, background: '#000', borderRadius: 999, zIndex: 30 },
+  statusIcons: { display: 'flex', alignItems: 'center', gap: 6 },
+  signalIcon: { display: 'flex', alignItems: 'flex-end', gap: 2, height: 12 },
+  signalBar: { width: 3, background: 'currentColor', borderRadius: 1 },
+  batteryIcon: { width: 26, height: 12, border: '1.5px solid currentColor', borderRadius: 3, padding: 1, position: 'relative' },
+  batteryCap: { position: 'absolute', top: 3, right: -3, width: 2, height: 6, background: 'currentColor', borderRadius: '0 1px 1px 0' },
+  content: { position: 'absolute', top: 54, left: 0, right: 0, bottom: 34, overflow: 'auto' },
+  homeIndicator: { position: 'absolute', bottom: 10, left: '50%', transform: 'translateX(-50%)', width: 140, height: 5, background: 'rgba(0,0,0,0.3)', borderRadius: 999, zIndex: 10 },
+};
+
+function IosFrame({ children, width = 393, height = 852, time = '9:41', battery = 72, screenBg = '#F3F4F5' }) {
+  return (
+    <div style={iosFrameStyles.wrapper}>
+      <div style={{ ...iosFrameStyles.screen, width, height, background: screenBg }}>
+        <div data-lint-skip="" style={{ ...iosFrameStyles.statusBar, color: '#000' }}>
+          <span>{time}</span>
+          <div style={iosFrameStyles.statusIcons}>
+            <div style={iosFrameStyles.signalIcon}>
+              <div style={{ ...iosFrameStyles.signalBar, height: 4 }} />
+              <div style={{ ...iosFrameStyles.signalBar, height: 6 }} />
+              <div style={{ ...iosFrameStyles.signalBar, height: 9 }} />
+              <div style={{ ...iosFrameStyles.signalBar, height: 11 }} />
+            </div>
+            <svg width="16" height="12" viewBox="0 0 16 12" fill="none">
+              <path d="M8 11.5a1 1 0 100-2 1 1 0 000 2z" fill="currentColor" />
+              <path d="M3 7.5a7 7 0 0110 0" stroke="currentColor" strokeWidth="1.3" fill="none" strokeLinecap="round" />
+              <path d="M1 4.5a11 11 0 0114 0" stroke="currentColor" strokeWidth="1.3" fill="none" strokeLinecap="round" opacity="0.7" />
+            </svg>
+            <div style={iosFrameStyles.batteryIcon}>
+              <div style={{ width: battery + '%', height: '100%', background: 'currentColor', borderRadius: 1 }} />
+              <div style={iosFrameStyles.batteryCap} />
+            </div>
+          </div>
+        </div>
+        <div style={iosFrameStyles.dynamicIsland} />
+        <div style={iosFrameStyles.content}>{children}</div>
+        <div style={iosFrameStyles.homeIndicator} />
+      </div>
+    </div>
+  );
+}
+
+function ShowboardLabel({ s, theme, width }) {
+  return (
+    <div style={{ width, marginBottom: 10 }}>
+      <div style={{ fontSize: 15, fontWeight: 700, color: theme.fg, lineHeight: 1.3 }}>{s.label}</div>
+      {s.note && <div style={{ fontSize: 13, color: theme.muted, lineHeight: 1.5, marginTop: 2 }}>{s.note}</div>}
+    </div>
+  );
+}
+function ShowboardPhone({ s, theme, x, y, scale, phoneW, phoneH }) {
+  return (
+    <div style={{ position: 'absolute', left: x, top: y, width: phoneW * scale }}>
+      <ShowboardLabel s={s} theme={theme} width={phoneW * scale} />
+      <div style={{ width: phoneW * scale, height: phoneH * scale }}>
+        <div style={{ transform: 'scale(' + scale + ')', transformOrigin: '0 0', width: phoneW }}>{s.node}</div>
+      </div>
+    </div>
+  );
+}
+function Showboard({ layout = 'closeup', theme = {}, title, lede, screens = [], closeup, footnote, phoneW = 417, phoneH = 876 }) {
+  const t = { bg: '#D5D8DC', fg: '#1C2124', muted: '#4E575C', accent: '#9A2E1C', font: '"Public Sans", "Noto Sans SC", sans-serif', ...theme };
+  const W = 1440, M = 56, LABEL = 56;
+  const mainIdx = Math.max(0, screens.findIndex((s) => s.main));
+  const main = screens[mainIdx], rest = screens.filter((_, i) => i !== mainIdx);
+  const placed = [];
+  let close = null, height = 0;
+  const sc = 0.78;
+  placed.push({ s: main, x: M, y: 240, scale: sc });
+  close = { x: M + phoneW * sc + 28, y: 240, w: 280 };
+  rest.forEach((s, i) => placed.push({ s, x: 1040, y: 200 + i * (phoneH * 0.72 + LABEL + 18), scale: 0.72 }));
+  placed.forEach((p) => { height = Math.max(height, p.y + LABEL + phoneH * p.scale + M); });
+  if (close) height = Math.max(height, close.y + 640);
+  return (
+    <div data-showboard={layout} style={{ position: 'relative', width: W, height, background: t.bg, color: t.fg, fontFamily: t.font, overflow: 'hidden' }}>
+      <div style={{ position: 'absolute', left: M, top: 48, width: 520 }}>
+        <div style={{ fontSize: 52, fontWeight: 700, lineHeight: 1.05, letterSpacing: '-0.03em' }}>{title}</div>
+        {lede && <div style={{ fontSize: 16, lineHeight: 1.6, marginTop: 16, maxWidth: 460 }}>{lede}</div>}
+      </div>
+      {placed.map((p, i) => <ShowboardPhone key={i} {...p} theme={t} phoneW={phoneW} phoneH={phoneH} />)}
+      {close && closeup && (
+        <div style={{ position: 'absolute', left: close.x, top: close.y, width: close.w }}>
+          <ShowboardLabel s={closeup} theme={t} width={close.w} />
+          <div style={{ width: close.w, background: '#F7F8F8', borderRadius: 18, padding: 20 }}>{closeup.node}</div>
+        </div>
+      )}
+      {footnote && <div style={{ position: 'absolute', left: M, bottom: 24, right: M, fontSize: 12, color: t.muted, lineHeight: 1.5 }}>{footnote}</div>}
+    </div>
+  );
+}
+
+const TAKES = [
+  { pos: '18% 42%', note: '偏暗' },
+  { pos: '58% 40%', note: '更清楚' },
+  { pos: '78% 28%', note: '主体偏了' },
+  { pos: '42% 78%', note: '地平线斜了' },
+];
+const FONT = '"Public Sans", "Noto Sans SC", sans-serif';
+
+function Thumb({ pos, on, onClick, mark }) {
+  return (
+    <button onClick={onClick} style={{ padding: 0, border: on ? '2px solid #1C2124' : '2px solid transparent', background: '#fff', width: 72, height: 72, overflow: 'hidden', position: 'relative' }}>
+      <img src="photos/west.jpg" alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: pos }} />
+      {mark && <span style={{ position: 'absolute', left: 0, right: 0, bottom: 0, background: '#F7F8F8', color: '#9A2E1C', fontSize: 12, lineHeight: '16px', textAlign: 'center' }}>可放下</span>}
+    </button>
+  );
+}
+
+function Nav({ screen, setScreen }) {
+  const item = (id, label) => (
+    <button onClick={() => setScreen(id)} style={{ flex: 1, border: 0, background: 'transparent', fontSize: 14, fontWeight: screen === id ? 700 : 500, color: screen === id ? '#1C2124' : '#5C656B', padding: '12px 0', fontFamily: FONT }}>{label}</button>
+  );
+  return (
+    <div style={{ display: 'flex', borderTop: '1px solid #D5D8DC', background: '#F7F8F8' }}>
+      {item('look', '这一张')}
+      {item('roll', '其他组')}
+      {item('library', '相册')}
+    </div>
+  );
+}
+
+function Look({ keeper, setKeeper, setScreen }) {
+  const take = TAKES[keeper];
+  return (
+    <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', fontFamily: FONT, background: '#F3F4F5', color: '#1C2124' }}>
+      <img src="photos/west.jpg" alt="西湖" style={{ width: '100%', height: 430, objectFit: 'cover', objectPosition: take.pos, flex: 'none' }} />
+      <div style={{ padding: '12px 16px 8px', background: '#F7F8F8' }}>
+        <div style={{ fontSize: 16, fontWeight: 700 }}>西湖，昨天下午</div>
+        <div style={{ fontSize: 14, lineHeight: 1.45, marginTop: 4 }}>第 {keeper + 1} 张{take.note}。另外 {TAKES.length - 1} 张可以放下。</div>
+        <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+          {TAKES.map((t, i) => <Thumb key={i} pos={t.pos} on={i === keeper} mark={i !== keeper} onClick={() => setKeeper(i)} />)}
+        </div>
+        <button onClick={() => setScreen('confirm')} style={{ marginTop: 12, width: '100%', border: 0, borderTop: '1px solid #D5D8DC', background: 'transparent', textAlign: 'left', fontSize: 15, fontWeight: 650, padding: '12px 0 4px', fontFamily: FONT, color: '#1C2124' }}>这 {TAKES.length - 1} 张放进确认</button>
+      </div>
+      <Nav screen="look" setScreen={setScreen} />
+    </div>
+  );
+}
+
+function Roll({ setScreen }) {
+  const rows = [
+    ['西湖，昨天下午', '4 张很像', 'photos/west.jpg', '58% 40%'],
+    ['元阳梯田', '还没看', 'photos/terrace.jpg', '50% 40%'],
+    ['外滩蓝调', '实况', 'photos/bund.jpg', '50% 50%'],
+  ];
+  return (
+    <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', fontFamily: FONT, background: '#F3F4F5', color: '#1C2124' }}>
+      <div style={{ padding: '8px 16px 12px', fontSize: 22, fontWeight: 700 }}>还有 18 组</div>
+      <div style={{ flex: 1, overflow: 'auto' }}>
+        {rows.map((r) => (
+          <button key={r[0]} onClick={() => setScreen('look')} style={{ display: 'flex', gap: 12, width: '100%', textAlign: 'left', border: 0, borderBottom: '1px solid #D5D8DC', background: 'transparent', padding: '12px 16px', fontFamily: FONT, color: '#1C2124' }}>
+            <img src={r[2]} alt="" style={{ width: 72, height: 72, objectFit: 'cover', objectPosition: r[3] }} />
+            <span>
+              <span style={{ display: 'block', fontSize: 16, fontWeight: 650 }}>{r[0]}</span>
+              <span style={{ display: 'block', fontSize: 14, color: '#3E474C', marginTop: 4 }}>{r[1]}</span>
+            </span>
+          </button>
+        ))}
+        <div style={{ padding: '14px 16px', fontSize: 14, lineHeight: 1.5, color: '#3E474C' }}>连拍、RAW 和视频标成暂不支持，不会被当成废片。已收藏的不会出现在删除建议里。</div>
+      </div>
+      <Nav screen="roll" setScreen={setScreen} />
+    </div>
+  );
+}
+
+function Confirm({ keeper, setScreen, done, setDone }) {
+  const drop = TAKES.map((t, i) => i).filter((i) => i !== keeper);
+  return (
+    <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', fontFamily: FONT, background: '#F7F8F8', color: '#1C2124' }}>
+      <div style={{ padding: 16, flex: 1 }}>
+        <button onClick={() => setScreen('look')} style={{ border: 0, background: 'transparent', padding: 0, fontSize: 14, fontFamily: FONT, color: '#3E474C' }}>返回这张</button>
+        <div style={{ fontSize: 22, fontWeight: 700, marginTop: 12 }}>{done ? '已经放进最近删除' : '再看一次'}</div>
+        <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
+          {drop.map((i) => <img key={i} src="photos/west.jpg" alt="" style={{ width: 96, height: 96, objectFit: 'cover', objectPosition: TAKES[i].pos }} />)}
+        </div>
+        <p style={{ fontSize: 15, lineHeight: 1.55 }}>{drop.length} 张会进入「最近删除」，大约 30 天后才彻底消失。照片图库的同步由照片 App 完成。</p>
+        <p style={{ fontSize: 14, lineHeight: 1.5, color: '#3E474C' }}>大约 18 MB。有 1 张大小还未知，没有把它算成 0。</p>
+        {!done && <button onClick={() => setDone(true)} style={{ marginTop: 8, border: 0, background: '#1C2124', color: '#F7F8F8', fontSize: 15, fontWeight: 650, padding: '12px 16px', fontFamily: FONT }}>确认删除</button>}
+      </div>
+      <Nav screen="look" setScreen={setScreen} />
+    </div>
+  );
+}
+
+function Library({ setScreen }) {
+  const cells = [
+    ['photos/west.jpg', '50% 40%', ''],
+    ['photos/terrace.jpg', '50% 40%', ''],
+    ['photos/bund.jpg', '50% 45%', '实况'],
+    ['photos/cat.jpg', '50% 30%', ''],
+    ['photos/tea.jpg', '50% 50%', ''],
+    ['photos/bund.jpg', '20% 60%', '实况'],
+  ];
+  return (
+    <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', fontFamily: FONT, background: '#E7EAEC', color: '#1C2124' }}>
+      <div style={{ padding: '8px 16px', fontSize: 22, fontWeight: 700 }}>相册</div>
+      <div style={{ padding: '0 16px 8px', fontSize: 14 }}>截图 86 张单独放着，不和旅行照片混在一起。</div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 2, padding: '0 2px', flex: 1, alignContent: 'start' }}>
+        {cells.map((c, i) => (
+          <div key={i} style={{ position: 'relative', aspectRatio: '1' }}>
+            <img src={c[0]} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: c[1] }} />
+            {c[2] && <span style={{ position: 'absolute', left: 4, bottom: 4, background: '#F7F8F8', fontSize: 12, lineHeight: '16px', padding: '0 4px' }}>{c[2]}</span>}
+          </div>
+        ))}
+      </div>
+      <Nav screen="library" setScreen={setScreen} />
+    </div>
+  );
+}
+
+function Phone({ initial }) {
+  const [screen, setScreen] = React.useState(initial);
+  const [keeper, setKeeper] = React.useState(1);
+  const [done, setDone] = React.useState(false);
+  let body = null;
+  if (screen === 'look') body = <Look keeper={keeper} setKeeper={setKeeper} setScreen={setScreen} />;
+  else if (screen === 'roll') body = <Roll setScreen={setScreen} />;
+  else if (screen === 'confirm') body = <Confirm keeper={keeper} setScreen={setScreen} done={done} setDone={setDone} />;
+  else body = <Library setScreen={setScreen} />;
+  return <IosFrame screenBg="#F3F4F5">{body}</IosFrame>;
+}
+
+function Closeup() {
+  return (
+    <div style={{ fontFamily: FONT, color: '#1C2124' }}>
+      <img src="photos/west.jpg" alt="" style={{ width: '100%', height: 220, objectFit: 'cover', objectPosition: '58% 40%' }} />
+      <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+        {TAKES.map((t, i) => (
+          <div key={i} style={{ width: 72, height: 72, position: 'relative', outline: i === 1 ? '2px solid #1C2124' : 'none' }}>
+            <img src="photos/west.jpg" alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: t.pos }} />
+            {i !== 1 && <span style={{ position: 'absolute', left: 0, right: 0, bottom: 0, background: '#F7F8F8', color: '#9A2E1C', fontSize: 12, textAlign: 'center' }}>可放下</span>}
+          </div>
+        ))}
+      </div>
+      <p style={{ fontSize: 15, lineHeight: 1.5 }}>留下的那张没有标记。其余三张只写「可放下」，点一下就能改留这一张。</p>
+    </div>
+  );
+}
+
+function App() {
+  return (
+    <Showboard
+      layout="closeup"
+      title="先看清楚"
+      lede="清理的时候人是在看照片，不是在看分数。一屏只放正在决定的那一张，原因写在照片下面。"
+      footnote="原型示意。西湖照片的四种裁切用来表示相似，不是一次连拍。照片来自 Wikimedia Commons：Windmemories、Jialiang Gao、Dllu、Apoc2400、Pudelek，均为 CC BY-SA。"
+      screens={[
+        { label: '这一张', note: '点小图可以改留下哪张', main: true, node: <Phone initial="look" /> },
+        { label: '其他组', note: '一组一行，点进去再看', node: <Phone initial="roll" /> },
+        { label: '确认', note: '删除前把后果再说一遍', node: <Phone initial="confirm" /> },
+        { label: '相册', note: '实况写在画面上，截图分开', node: <Phone initial="library" /> },
+      ]}
+      closeup={{ label: '留下和可放下', note: '红色只表示可以放下，不表示这张很差', node: <Closeup /> }}
+    />
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>

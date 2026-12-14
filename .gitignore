@@ -1,0 +1,41 @@
+# macOS
+.DS_Store
+**/.DS_Store
+
+# Xcode / SwiftPM build
+DerivedData/
+.build/
+.swiftpm/
+**/xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.xcscmblueprint
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Signing & secrets (never commit)
+*.p12
+*.pem
+*.cer
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+AuthKey_*.p8
+GoogleService-Info.plist
+Secrets.xcconfig
+*.local.xcconfig
+.env
+.env.*
+
+# Local tooling / agent artifacts
+.playwright-mcp/
+.cursor/
+*.swp
+*~
+
+# Archives & exports
+*.xcarchive
+ExportOptions.plist

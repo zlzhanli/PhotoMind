@@ -1,0 +1,37 @@
+schema_version: 1
+status: approved
+concept:
+  id: P3
+  path: design-demos/app-icon/concept-p3-eye-p.jpg
+  master_1024: design-demos/app-icon/approved-p3-1024.png
+  sha256: 119a68983c4ed21f7f81d5aef87421505645479f24ca133df387640503a3acaa
+approval:
+  explicitly_approved: true
+  approved_at: "2026-12-11"
+  evidence_note: "用户原话：用它吧 concept-p3-eye-p.jpg"
+design_lock:
+  product_promise: 本地安静整理照片，认真留下一张
+  recognition_anchor: 玻璃丝带字母 P，碗口内风景取景
+  metaphor: PhotoMind 的 P + 透过取景看一张照片
+  silhouette: 左侧竖笔 + 圆形碗口的 P
+  composition: 居中 P，奶油相纸满铺底
+  palette:
+    - name: paper
+      value: "#F3EEE4"
+    - name: glass
+      value: "#F7F7F5"
+    - name: ink
+      value: "#2C2C2A"
+  protected_invariants:
+    - 明确可读的 P 字形，不可改成纯眼睛
+    - 碗口内保留风景照片
+    - 安静相纸配色，禁止彩虹日落花哨底
+  permitted_production_translations:
+    - 导出多尺寸 PNG 进 Asset Catalog
+    - 去除生成噪点但不改变识别锚点
+production_plan:
+  authorized: true
+  delivery_route: flattened-asset-catalog
+  composer_feasibility: deferred
+  composer_adaptation_requires_reapproval: true
+  notes: R1 使用扁平 Asset Catalog；Icon Composer / Liquid Glass 分层留到以后

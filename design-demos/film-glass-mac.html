@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8" />
+<title>PhotoMind Mac · 一条底片</title>
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet" />
+<style>
+  html, body { margin: 0; background: #E7E0D2; }
+  * { box-sizing: border-box; }
+  button { font-family: inherit; cursor: pointer; }
+  img { display: block; }
+  .glass {
+    position: relative; isolation: isolate; border: 0; border-radius: 999px;
+    background: rgba(255, 252, 247, 0.42);
+    backdrop-filter: blur(16px) saturate(1.75);
+    -webkit-backdrop-filter: blur(16px) saturate(1.75);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.9), inset 0 -8px 14px rgba(255,255,255,0.06), 0 10px 26px rgba(22,16,10,0.28), 0 1px 2px rgba(22,16,10,0.16);
+    color: #1A140C;
+  }
+  .glass::before {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.4px;
+    background: linear-gradient(152deg, rgba(255,255,255,0.98) 0%, rgba(255,255,255,0.42) 26%, rgba(255,255,255,0.08) 52%, rgba(255,255,255,0.62) 100%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude; pointer-events: none; z-index: 3;
+  }
+  .glass-sheen { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 1; background: linear-gradient(180deg, rgba(255,255,255,0.62) 0%, rgba(255,255,255,0) 20%); }
+  .glass-hit { width: auto; padding: 12px 20px; font-size: 16px; font-weight: 600; }
+  .glass-hit:active { transform: scale(0.985); }
+  .lens { position: absolute; inset: 4px; border-radius: 999px; background: rgba(255,252,247,0.72); box-shadow: inset 0 1px 0 rgba(255,255,255,0.95), 0 1px 2px rgba(40,28,12,0.08); z-index: 0; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const FONT = '"IBM Plex Sans", "Noto Sans SC", sans-serif';
+const MONO = '"IBM Plex Mono", ui-monospace, monospace';
+const SYS = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", sans-serif';
+const GROUPS = [
+  { name: '西湖，昨天下午', src: 'photos/west.jpg', frames: ['18% 42%', '58% 40%', '78% 28%', '42% 78%'], keep: 1, note: '第 2 格更清楚' },
+  { name: '元阳梯田', src: 'photos/terrace.jpg', frames: ['20% 30%', '50% 45%', '75% 55%'], keep: 1, note: '中间那格光线稳' },
+  { name: '外滩，实况', src: 'photos/bund.jpg', frames: ['30% 40%', '60% 50%'], keep: 0, note: '实况，先看静图' },
+];
+const SIDEBAR = 292;
+
+function Sprockets({ count }) {
+  return (
+    <div style={{ width: 16, flex: 'none', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', padding: '5px 0' }}>
+      {Array.from({ length: count }, (_, i) => <div key={i} style={{ height: 8, background: '#E7E0D2', borderRadius: 1 }} />)}
+    </div>
+  );
+}
+
+function GlassButton({ children, onClick }) {
+  return (
+    <button className="glass glass-hit" onClick={onClick} style={{ fontFamily: SYS }}>
+      <span className="glass-sheen" />
+      <span style={{ position: 'relative', zIndex: 2 }}>{children}</span>
+    </button>
+  );
+}
+
+function Dock({ screen, setScreen, action, insetLeft }) {
+  const item = (id, label) => {
+    const on = screen === id;
+    return (
+      <button key={id} onClick={() => setScreen(id)} style={{ position: 'relative', border: 0, background: 'transparent', fontFamily: SYS, fontSize: 15, fontWeight: on ? 650 : 500, color: on ? '#1A140C' : '#3A3228', padding: '11px 18px', zIndex: 2 }}>
+        {on && <span className="lens" />}
+        <span style={{ position: 'relative', zIndex: 2 }}>{label}</span>
+      </button>
+    );
+  };
+  return (
+    <div style={{ position: 'absolute', left: insetLeft, right: 20, bottom: 18, zIndex: 8, display: 'flex', justifyContent: insetLeft > 40 ? 'flex-end' : 'center', alignItems: 'center', gap: 10 }}>
+      {action}
+      <div className="glass" style={{ display: 'flex', padding: 4 }}>
+        <span className="glass-sheen" />
+        {item('sheet', '底片')}
+        {item('confirm', '确认')}
+        {item('library', '相册')}
+      </div>
+    </div>
+  );
+}
+
+function Sheet({ keepers, setKeeper, groupIndex, setGroupIndex }) {
+  const g = GROUPS[groupIndex];
+  return (
+    <div style={{ height: '100%', display: 'flex', fontFamily: FONT, color: '#16140F', background: '#E7E0D2' }}>
+      <div style={{ width: SIDEBAR, flex: 'none', borderRight: '1px solid #D5CBB8', overflow: 'auto', padding: '16px 12px 88px' }}>
+        <div style={{ fontSize: 18, fontWeight: 650, letterSpacing: '-0.03em' }}>今天这条</div>
+        <div style={{ fontSize: 13, lineHeight: 1.45, color: '#3A342C', margin: '4px 0 12px' }}>点右边的大图留下。连拍、RAW、视频不在这里。</div>
+        {GROUPS.map((group, gi) => (
+          <button key={group.name} onClick={() => setGroupIndex(gi)} style={{ display: 'block', width: '100%', textAlign: 'left', border: 0, borderRadius: 12, padding: 8, marginBottom: 8, background: gi === groupIndex ? '#DDD4C4' : 'transparent', fontFamily: FONT, color: '#16140F' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+              <span style={{ fontSize: 14, fontWeight: 600 }}>{group.name}</span>
+              <span style={{ fontFamily: MONO, fontSize: 12 }}>{group.frames.length} 格</span>
+            </div>
+            <div style={{ fontSize: 12, color: '#3A342C', margin: '2px 0 6px' }}>{group.note}</div>
+            <div style={{ display: 'flex', height: 64, background: '#14120E', padding: '4px 3px' }}>
+              <Sprockets count={4} />
+              <div style={{ display: 'flex', gap: 2, flex: 1 }}>
+                {group.frames.map((pos, i) => (
+                  <div key={i} style={{ flex: 1, border: i === keepers[gi] ? '2px solid #F4E7C8' : '2px solid transparent', overflow: 'hidden' }}>
+                    <img src={group.src} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: pos }} />
+                  </div>
+                ))}
+              </div>
+              <Sprockets count={4} />
+            </div>
+          </button>
+        ))}
+      </div>
+      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', padding: '16px 18px 0' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12 }}>
+          <div style={{ fontSize: 24, fontWeight: 650, letterSpacing: '-0.03em' }}>{g.name}</div>
+          <div style={{ fontFamily: MONO, fontSize: 13 }}>{g.frames.length} 格</div>
+        </div>
+        <div style={{ fontSize: 15, marginTop: 4 }}>{g.note}。浅色框是留下的那一格。需要原图时，到照片 App 里打开。</div>
+        <div style={{ flex: 1 }} />
+        <div style={{ display: 'flex', background: '#14120E', marginTop: 12, padding: 8 }}>
+          <Sprockets count={8} />
+          <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, padding: 4 }}>
+            {g.frames.map((_, i) => (
+              <button key={i} onClick={() => setKeeper(groupIndex, i)} style={{ position: 'relative', padding: 0, aspectRatio: '3 / 2', border: keepers[groupIndex] === i ? '3px solid #F4E7C8' : '3px solid transparent', background: '#000', overflow: 'hidden' }}>
+                <img src={g.src} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center' }} />
+                <span style={{ position: 'absolute', left: 8, top: 8, fontFamily: MONO, fontSize: 13, color: '#F4E7C8', background: 'rgba(0,0,0,0.5)', padding: '1px 6px' }}>{i + 1}{g.name.indexOf('实况') >= 0 ? ' 实况' : ''}</span>
+              </button>
+            ))}
+          </div>
+          <Sprockets count={10} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ConfirmView({ keepers, done, columns }) {
+  const dropped = [];
+  GROUPS.forEach((g, gi) => g.frames.forEach((_, i) => {
+    if (i !== keepers[gi]) dropped.push({ src: g.src, key: g.name + i, n: i + 1, name: g.name, live: g.name.indexOf('实况') >= 0 });
+  }));
+  return (
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', fontFamily: FONT, color: '#16140F', background: '#E7E0D2' }}>
+      <div style={{ padding: '16px 22px 6px' }}>
+        <div style={{ fontSize: 24, fontWeight: 650, letterSpacing: '-0.03em' }}>{done ? '已经放进最近删除' : dropped.length + ' 格还没被留下'}</div>
+        <p style={{ fontSize: 15, lineHeight: 1.5, margin: '8px 0 0', maxWidth: 760 }}>这些照片会进入「最近删除」，大约 30 天后才彻底消失。照片图库的同步由照片 App 完成。</p>
+        <p style={{ fontSize: 14, lineHeight: 1.45, margin: '4px 0 0', color: '#3A342C' }}>大约 18 MB。有 1 张大小还未知，没有把它算成 0。</p>
+      </div>
+      <div style={{ flex: 1, overflow: 'auto', padding: '8px 18px 96px', display: 'grid', gridTemplateColumns: 'repeat(' + columns + ', 1fr)', gap: 12, alignContent: 'start' }}>
+        {dropped.map((f) => (
+          <div key={f.key} style={{ display: 'flex', background: '#14120E', padding: '6px 4px' }}>
+            <Sprockets count={5} />
+            <div style={{ flex: 1, position: 'relative', aspectRatio: '3 / 2', background: '#000' }}>
+              <img src={f.src} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center' }} />
+              <span style={{ position: 'absolute', left: 8, top: 8, fontFamily: MONO, fontSize: 13, color: '#F4E7C8', background: 'rgba(0,0,0,0.5)', padding: '1px 6px' }}>{f.name} {f.n}{f.live ? ' 实况' : ''}</span>
+            </div>
+            <Sprockets count={5} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Library({ columns }) {
+  const cells = [
+    ['photos/west.jpg', ''],
+    ['photos/terrace.jpg', ''],
+    ['photos/bund.jpg', '实况'],
+    ['photos/cat.jpg', ''],
+    ['photos/tea.jpg', ''],
+    ['photos/west.jpg', ''],
+    ['photos/terrace.jpg', ''],
+    ['photos/bund.jpg', '实况'],
+  ];
+  return (
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', fontFamily: FONT, color: '#16140F', background: '#E7E0D2' }}>
+      <div style={{ padding: '16px 22px 8px' }}>
+        <div style={{ fontSize: 24, fontWeight: 650, letterSpacing: '-0.03em' }}>整卷</div>
+        <div style={{ fontSize: 15, marginTop: 4 }}>截图 86 张不在这卷里，单独一叠。</div>
+      </div>
+      <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: 'repeat(' + columns + ', 1fr)', gridTemplateRows: '1fr 1fr', gap: 6, padding: '0 16px 84px' }}>
+        {cells.map((c, i) => (
+          <div key={i} style={{ position: 'relative', background: '#14120E', minHeight: 0, overflow: 'hidden' }}>
+            <img src={c[0]} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            <span style={{ position: 'absolute', left: 6, bottom: 6, fontFamily: MONO, fontSize: 12, color: '#F4E7C8', background: 'rgba(0,0,0,0.45)', padding: '0 5px' }}>{c[1] || (i + 1)}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AppBody() {
+  const [screen, setScreen] = React.useState('sheet');
+  const [groupIndex, setGroupIndex] = React.useState(0);
+  const [keepers, setKeepers] = React.useState(GROUPS.map((g) => g.keep));
+  const [done, setDone] = React.useState(false);
+  const setKeeper = (gi, i) => setKeepers((prev) => prev.map((v, idx) => idx === gi ? i : v));
+  let body = <Sheet keepers={keepers} setKeeper={setKeeper} groupIndex={groupIndex} setGroupIndex={setGroupIndex} />;
+  let action = (
+    <React.Fragment>
+      <GlassButton onClick={() => setGroupIndex((i) => (i + 1) % GROUPS.length)}>下一组</GlassButton>
+      <GlassButton onClick={() => setScreen('confirm')}>放进确认</GlassButton>
+    </React.Fragment>
+  );
+  let inset = SIDEBAR + 12;
+  let columns = 3;
+  if (screen === 'confirm') {
+    body = <ConfirmView keepers={keepers} done={done} columns={columns} />;
+    action = done ? null : <GlassButton onClick={() => setDone(true)}>确认删除</GlassButton>;
+    inset = 20;
+  }
+  if (screen === 'library') {
+    body = <Library columns={4} />;
+    action = null;
+    inset = 20;
+  }
+  return (
+    <React.Fragment>
+      {body}
+      <Dock screen={screen} setScreen={setScreen} action={action} insetLeft={inset} />
+    </React.Fragment>
+  );
+}
+
+function MacWindow() {
+  return (
+    <div style={{ width: 1120, borderRadius: 12, overflow: 'hidden', background: '#E7E0D2', boxShadow: '0 0 0 1px rgba(40,32,20,0.28), 0 24px 60px rgba(0,0,0,0.18)' }}>
+      <div style={{ height: 48, display: 'flex', alignItems: 'center', padding: '0 16px', borderBottom: '1px solid rgba(22,20,15,0.1)', fontFamily: SYS }}>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <span style={{ width: 12, height: 12, borderRadius: 99, background: '#FF5F57' }} />
+          <span style={{ width: 12, height: 12, borderRadius: 99, background: '#FEBC2E' }} />
+          <span style={{ width: 12, height: 12, borderRadius: 99, background: '#28C840' }} />
+        </div>
+        <div style={{ flex: 1, textAlign: 'center', fontSize: 13, fontWeight: 600, color: '#1A140C' }}>PhotoMind</div>
+        <div style={{ width: 52 }} />
+      </div>
+      <div style={{ position: 'relative', height: 680 }}>
+        <AppBody />
+      </div>
+    </div>
+  );
+}
+
+function Page() {
+  return (
+    <div style={{ width: 1200, background: '#E7E0D2', color: '#16140F', fontFamily: FONT, padding: '28px 32px 20px' }}>
+      <div style={{ fontSize: 36, fontWeight: 650, letterSpacing: '-0.03em' }}>Mac</div>
+      <p style={{ fontSize: 16, lineHeight: 1.5, maxWidth: 680, margin: '6px 0 16px' }}>窗口左侧是今天这几条，右侧并排看这一组。点一格留下，再放进确认。</p>
+      <MacWindow />
+      <div style={{ fontSize: 12, color: '#5C5348', marginTop: 12, lineHeight: 1.5 }}>西湖的多格是同一张照片，用来示意一组相似的画面。照片来自 Wikimedia Commons，CC BY-SA。</div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<Page />);
+</script>
+</body>
+</html>
