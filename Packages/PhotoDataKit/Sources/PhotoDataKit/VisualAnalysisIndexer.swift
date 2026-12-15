@@ -40,11 +40,29 @@ public final class VisualAnalysisIndexer {
                 deferredCount += 1
                 continue
             }
-            let aestheticsScore = SceneSignalCollector.collect(
+            let sceneSignals = SceneSignalCollector.collect(
                 image: thumbnail.image,
                 orientation: thumbnail.orientation,
                 isPortrait: asset.mediaSubtypes.contains(.photoDepthEffect)
-            ).aesthetics?.overallScore
+            )
+            let brightShare = Double(pixels.bytes.filter { $0 >= 247 }.count) / Double(pixels.bytes.count)
+            let meanBrightness = Double(pixels.bytes.reduce(0) { Int($0) + Int($1) }) / Double(max(pixels.bytes.count, 1))
+            let scene = sceneSignals.makeSceneSignals(
+                fullFrameMean: meanBrightness,
+                subjectMean: meanBrightness
+            )
+            let promoteToDocuments = shouldPromoteToDocumentsLane(
+                classifiedLane: lane,
+                labels: scene.labels,
+                textCoverage: scene.textCoverage,
+                brightClipping: max(metrics.brightClipping, brightShare),
+                fullFrameMean: scene.fullFrameMean,
+                hasFace: sceneSignals.hasFace,
+                aestheticsIsUtility: scene.aesthetics?.isUtility,
+                darkClipping: metrics.darkClipping
+            )
+            let effectiveLane = effectiveCleanupLane(classified: lane, promoteToDocuments: promoteToDocuments)
+            let aestheticsScore = sceneSignals.aesthetics?.overallScore
             let storedRecord = try repository.upsertScannedAsset(
                 localIdentifier: asset.localIdentifier,
                 creationDate: asset.creationDate,
@@ -52,7 +70,7 @@ public final class VisualAnalysisIndexer {
                 pixelWidth: asset.pixelWidth,
                 pixelHeight: asset.pixelHeight,
                 mediaKind: kind.rawValue,
-                cleanupLane: lane.rawValue,
+                cleanupLane: effectiveLane.rawValue,
                 isSystemFavorite: asset.isFavorite,
                 isHidden: asset.isHidden,
                 hasUserAdjustments: asset.hasAdjustments,
@@ -69,7 +87,7 @@ public final class VisualAnalysisIndexer {
             analyzed.append(AnalyzedAsset(
                 assetID: storedRecord.id,
                 localIdentifier: asset.localIdentifier,
-                lane: lane,
+                lane: effectiveLane,
                 mediaKind: kind.rawValue,
                 isScreenshot: lane == .screenshots,
                 creationDate: asset.creationDate,
@@ -79,7 +97,7 @@ public final class VisualAnalysisIndexer {
             ))
         }
 
-        let baseGroups = nearDuplicateGroups(from: analyzed.map {
+        let baseGroups = nearDuplicateGroups(from: analyzed.filter { $0.lane != .documents }.map {
             NearDuplicateCandidate(id: $0.localIdentifier, lane: $0.lane, perceptualHash: $0.metrics.perceptualHash, differenceHash: $0.metrics.differenceHash, averageColor: $0.averageColor, creationDate: $0.creationDate)
         })
         var groups = baseGroups
@@ -89,13 +107,14 @@ public final class VisualAnalysisIndexer {
         var visionDeferredIdentifiers = Set<String>()
         var localFaceSignals: [UUID: FaceTieBreakSignal] = [:]
         if VisionRefinementConfig.isEnabled, !Task.isCancelled {
+            let similarityAssets = analyzed.filter { $0.lane != .documents }
             let byIdentifier = Dictionary(uniqueKeysWithValues: analyzed.map { ($0.localIdentifier, $0) })
             let exactIdentifiers = Set(try repository.exactDuplicateGroupSnapshots().flatMap(\.assetIdentifiers))
-            let pairs = ambiguousPairs(in: analyzed, grouped: baseGroups, exactIdentifiers: exactIdentifiers)
+            let pairs = ambiguousPairs(in: similarityAssets, grouped: baseGroups, exactIdentifiers: exactIdentifiers)
             let assetByIdentifier = Dictionary(uniqueKeysWithValues: assets.map { ($0.localIdentifier, $0) })
             let vision = VisionAnalysisService()
             var sample: [AnalyzedAsset] = []
-            for item in analyzed {
+            for item in similarityAssets {
                 guard sample.count < 5 else { break }
                 if sample.isEmpty || sample.allSatisfy({ perceptualHashDistance($0.metrics.perceptualHash, item.metrics.perceptualHash) >= 18 }) {
                     sample.append(item)
@@ -126,7 +145,7 @@ public final class VisualAnalysisIndexer {
                     }
                     if index % VisionRefinementConfig.batchSize == VisionRefinementConfig.batchSize - 1 { await Task.yield() }
                 }
-                groups = refineVisionGroups(baseGroups: baseGroups, pairDistances: pairDistances, allIdentifiers: analyzed.map(\.localIdentifier))
+                groups = refineVisionGroups(baseGroups: baseGroups, pairDistances: pairDistances, allIdentifiers: similarityAssets.map(\.localIdentifier))
             }
             // Face analysis remains available even when the Feature Print environment collapses.
             for group in groups where (2...6).contains(group.count) {
@@ -174,12 +193,30 @@ public final class VisualAnalysisIndexer {
                     analysisVersion: Self.analysisVersion
                 ))
             }
+            if item.lane == .documents {
+                drafts.append(SuggestionDraft(
+                    assetID: item.assetID,
+                    kind: .documentOrganization,
+                    reason: "文档或白底文字页，已放入文档整理",
+                    confidence: 0.9,
+                    analysisVersion: Self.analysisVersion
+                ))
+            }
             // Soft-focus / exposure findings come only from CaptureQualityIndexer (scene-gated).
             suggestions[item.localIdentifier] = drafts
         }
 
         let groupDrafts = groups.map { memberIDs in
             VisualGroupDraft(kind: .nearDuplicate, localIdentifiers: memberIDs, confidence: 0.85)
+        }
+        let burstMembers = assets.compactMap { asset -> (burstIdentifier: String, localIdentifier: String)? in
+            guard asset.mediaType == .image, let identifier = asset.burstIdentifier, !identifier.isEmpty else { return nil }
+            return (identifier, asset.localIdentifier)
+        }
+        let burstGroups = burstPickGroups(members: burstMembers)
+        var allGroupDrafts = groupDrafts
+        allGroupDrafts += burstGroups.map {
+            VisualGroupDraft(kind: .burstPick, localIdentifiers: $0, confidence: 0.9)
         }
         let assetIDByIdentifier = Dictionary(uniqueKeysWithValues: analyzed.map { ($0.localIdentifier, $0.assetID) })
         let groupMembers = Set(groups.flatMap { $0 })
@@ -197,8 +234,22 @@ public final class VisualAnalysisIndexer {
             ))
         }
 
+        for identifiers in burstGroups {
+            let reason = "同一连拍组，按收藏、编辑状态与清晰度推荐保留项"
+            for identifier in identifiers {
+                guard let assetID = assetIDByIdentifier[identifier] else { continue }
+                suggestions[identifier, default: []].append(SuggestionDraft(
+                    assetID: assetID,
+                    kind: .burstPick,
+                    reason: reason,
+                    confidence: 0.9,
+                    analysisVersion: Self.analysisVersion
+                ))
+            }
+        }
+
         deferredCount += visionDeferredIdentifiers.count
-        try repository.replaceVisualAnalysis(suggestionsByLocalIdentifier: suggestions, groups: groupDrafts)
+        try repository.replaceVisualAnalysis(suggestionsByLocalIdentifier: suggestions, groups: allGroupDrafts)
         try deviceLocalRepository?.replaceVisionTieBreakSignals(localFaceSignals)
         let findings = reasonsByIdentifier.map { VisualFinding(localIdentifier: $0.key, reasons: $0.value) }
         return VisualAnalysisResult(analyzedCount: analyzed.count, deferredCount: deferredCount, groups: groups, findings: findings, visionRefinedPairCount: refinedPairCount, visionWasCollapsed: visionCollapsed)
@@ -264,6 +315,7 @@ public final class VisualAnalysisIndexer {
     private static func analyzableAssets() -> [PHAsset] {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
+        options.includeAllBurstAssets = true
         let results = PHAsset.fetchAssets(with: options)
         var assets: [PHAsset] = []
         assets.reserveCapacity(results.count)

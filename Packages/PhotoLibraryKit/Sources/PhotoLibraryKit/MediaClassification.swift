@@ -45,11 +45,14 @@ public struct MediaFacts: Equatable, Sendable {
 public enum AnalyzableKind: String, Equatable, Sendable {
     case still
     case livePhoto
+    case raw
+    case animation
 }
 
 public enum CleanupLane: String, Equatable, Sendable {
     case library
     case screenshots
+    case documents
 }
 
 public enum SkipReason: String, Equatable, Sendable {
@@ -101,17 +104,16 @@ public func classify(_ facts: MediaFacts) -> MediaClassification {
         break
     }
 
-    if facts.isBurst {
-        return .skip(.burst)
-    }
+    let kind: AnalyzableKind
     if facts.hasRawResource {
-        return .skip(.raw)
+        kind = .raw
+    } else if facts.traits.contains(.animation) {
+        kind = .animation
+    } else if facts.traits.contains(.livePhoto) {
+        kind = .livePhoto
+    } else {
+        kind = .still
     }
-    if facts.traits.contains(.animation) {
-        return .skip(.animation)
-    }
-
-    let kind: AnalyzableKind = facts.traits.contains(.livePhoto) ? .livePhoto : .still
     let lane: CleanupLane = facts.traits.contains(.screenshot) ? .screenshots : .library
     return .analyze(kind: kind, lane: lane)
 }

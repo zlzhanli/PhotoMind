@@ -112,6 +112,20 @@ public enum CaptureQualityThresholds {
     /// White-dominant frames with any readable text are almost never "overexposed photos".
     public static let utilityBrightClipping = 0.50
     public static let utilityTextCoverageWithBrightFrame = 0.015
+    /// White-page document promotion. OCR on thin thumbnails often under-reports textCoverage,
+    /// so near-pure white pages can promote with little/no OCR when no face is present.
+    public static let documentBrightClipping = 0.58
+    /// Tiny OSD / watermarks on overexposed scenery sit around ~0.8%; real pages are higher.
+    public static let documentTextCoverage = 0.015
+    public static let documentFullFrameMean = 200.0
+    /// Near-blank slides / markdown captures: must be overall bright paper, not just specular lights.
+    public static let documentBlankBrightClipping = 0.60
+    public static let documentBlankFullFrameMean = 235.0
+    /// Soft floor when a document label/utility cue is present with real OCR (notebooks, receipts).
+    public static let documentLabeledBrightClipping = 0.28
+    /// Night / dark frames are never routed to the documents lane (city lights ≠ paper).
+    public static let documentMinFullFrameMean = 150.0
+    public static let documentMaxDarkClipping = 0.35
     public static let darkSceneMean = 60.0
     public static let brightSubjectOffset = 25.0
     public static let normalClippingWithAesthetics = 0.30
@@ -127,9 +141,17 @@ public enum CaptureQualityThresholds {
     public static let minimumHorizonAngle = 3.0
     public static let maximumHorizonAngle = 20.0
 
+    /// Suppress capture-quality findings (includes soft context like laptop/monitor).
     public static let utilityLabels: Set<String> = [
         "document", "printed_page", "receipt", "whiteboard", "screenshot",
         "newspaper", "magazine", "book", "diagram", "map", "laptop", "monitor",
+    ]
+
+    /// Labels that may assist document promotion — never sufficient alone (Vision false-positives outdoor scenes).
+    /// `diagram` omitted: landscapes/maps/windows are frequently mis-tagged.
+    public static let documentLaneLabels: Set<String> = [
+        "document", "printed_page", "receipt", "whiteboard",
+        "newspaper", "magazine",
     ]
 }
 
@@ -162,6 +184,86 @@ public func isUtilityCapture(
         && textCoverage >= CaptureQualityThresholds.utilityTextCoverageWithBrightFrame
 }
 
+/// Whether capture-quality findings should be suppressed (broader than documents lane).
+public func isDocumentCapture(
+    scene: CaptureScene,
+    textCoverage: Double,
+    subjectBrightClipping: Double,
+    fullFrameBrightClipping: Double,
+    hasFace: Bool,
+    fullFrameMean: Double = 255
+) -> Bool {
+    if isUtilityCapture(
+        scene: scene,
+        textCoverage: textCoverage,
+        subjectBrightClipping: subjectBrightClipping,
+        fullFrameBrightClipping: fullFrameBrightClipping
+    ) {
+        return true
+    }
+    return isBrightTextDocumentPage(
+        textCoverage: textCoverage,
+        brightClipping: max(subjectBrightClipping, fullFrameBrightClipping),
+        fullFrameMean: fullFrameMean,
+        hasFace: hasFace
+    )
+}
+
+/// Whether a library-lane asset should move into `CleanupLane.documents`.
+/// Screenshots stay in `.screenshots`. Soft utility labels like laptop/monitor do not promote alone.
+/// Dark / night frames never promote — even if Vision emits a document-ish label.
+/// Vision document labels alone never promote: outdoor scenery often scores a weak "document"/"diagram".
+public func shouldPromoteToDocumentsLane(
+    classifiedLane: CleanupLane,
+    labels: Set<String>,
+    textCoverage: Double,
+    brightClipping: Double,
+    fullFrameMean: Double,
+    hasFace: Bool,
+    aestheticsIsUtility: Bool?,
+    darkClipping: Double = 0
+) -> Bool {
+    guard classifiedLane == .library else { return false }
+    guard !hasFace else { return false }
+    guard fullFrameMean >= CaptureQualityThresholds.documentMinFullFrameMean else { return false }
+    guard darkClipping < CaptureQualityThresholds.documentMaxDarkClipping else { return false }
+
+    if isBrightTextDocumentPage(
+        textCoverage: textCoverage,
+        brightClipping: brightClipping,
+        fullFrameMean: fullFrameMean,
+        hasFace: false
+    ) {
+        return true
+    }
+
+    // Labeled / aesthetics-utility pages still need measurable text on a paper-bright frame.
+    // This keeps notebooks/receipts while blocking landscapes with a noisy document label.
+    let hasDocumentCue = !labels.isDisjoint(with: CaptureQualityThresholds.documentLaneLabels)
+        || aestheticsIsUtility == true
+    guard hasDocumentCue else { return false }
+    return textCoverage >= CaptureQualityThresholds.utilityTextCoverage
+        && fullFrameMean >= CaptureQualityThresholds.documentFullFrameMean
+        && brightClipping >= CaptureQualityThresholds.documentLabeledBrightClipping
+}
+
+private func isBrightTextDocumentPage(
+    textCoverage: Double,
+    brightClipping: Double,
+    fullFrameMean: Double,
+    hasFace: Bool
+) -> Bool {
+    guard !hasFace else { return false }
+    // Skill-card / markdown slides: whole frame is paper-white, not just highlight spikes.
+    if brightClipping >= CaptureQualityThresholds.documentBlankBrightClipping,
+       fullFrameMean >= CaptureQualityThresholds.documentBlankFullFrameMean {
+        return true
+    }
+    return brightClipping >= CaptureQualityThresholds.documentBrightClipping
+        && textCoverage >= CaptureQualityThresholds.documentTextCoverage
+        && fullFrameMean >= CaptureQualityThresholds.documentFullFrameMean
+}
+
 public func shouldRequestHorizon(scene: CaptureScene, labels: Set<String>) -> Bool {
     guard scene == .normal else { return false }
     let horizonLabels: Set<String> = ["ocean", "lake", "beach", "shore", "water", "desert", "sunset_sunrise"]
@@ -176,11 +278,13 @@ public enum CaptureQualityPolicy {
         horizon: HorizonSignal? = nil
     ) -> [CaptureFinding] {
         let scene = classifyScene(signals)
-        if isUtilityCapture(
+        if isDocumentCapture(
             scene: scene,
             textCoverage: signals.textCoverage,
             subjectBrightClipping: pixels.subject.brightClipping,
-            fullFrameBrightClipping: pixels.fullFrame.brightClipping
+            fullFrameBrightClipping: pixels.fullFrame.brightClipping,
+            hasFace: signals.hasFace,
+            fullFrameMean: signals.fullFrameMean
         ) {
             return []
         }

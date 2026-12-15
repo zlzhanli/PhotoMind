@@ -14,6 +14,9 @@ public struct ReviewCenterView: View {
     private let onScan: (@MainActor () async throws -> ExactDuplicateScanResult)?
     private let onVisualAnalysis: (@MainActor () async throws -> VisualAnalysisResult)?
     @Environment(\.deviceLocalContainer) private var deviceLocalContainer
+    @Environment(\.syncContainer) private var syncContainer
+    @Environment(\.syncAvailabilityMessage) private var syncAvailabilityMessage
+    @State private var isShowingFolderSources = false
 #if os(iOS)
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 #endif
@@ -35,10 +38,11 @@ public struct ReviewCenterView: View {
 #else
         compact = false
 #endif
-        return FilmReviewHome(model: model, isCompact: compact, onScan: onScan, onVisualAnalysis: onVisualAnalysis)
+        return FilmReviewHome(model: model, isCompact: compact, onScan: onScan, onVisualAnalysis: onVisualAnalysis, onFolderImport: { isShowingFolderSources = true })
             .task {
                 model.configureScans(exact: onScan, visual: onVisualAnalysis)
                 model.useDeviceLocalContainer(deviceLocalContainer)
+                model.useSyncContainer(syncContainer, unavailableMessage: syncAvailabilityMessage)
                 model.load()
             }
             .sheet(isPresented: $model.isShowingSettings) {
@@ -47,6 +51,11 @@ public struct ReviewCenterView: View {
             .sheet(item: $model.selectedGroup) { group in
                 ReviewGroupDetailView(group: group, onDecision: model.setDecision)
             }
+#if os(macOS)
+            .sheet(isPresented: $isShowingFolderSources) {
+                FolderSourcesView(context: model.folderMetadataContext)
+            }
+#endif
     }
 }
 
@@ -55,6 +64,7 @@ private struct FilmReviewHome: View {
     let isCompact: Bool
     let onScan: (@MainActor () async throws -> ExactDuplicateScanResult)?
     let onVisualAnalysis: (@MainActor () async throws -> VisualAnalysisResult)?
+    let onFolderImport: () -> Void
     @State private var destination: ReviewDestination = .film
     @State private var isLibrarySelecting = false
     @State private var librarySelection = Set<String>()
@@ -67,6 +77,16 @@ private struct FilmReviewHome: View {
                     .font(.system(size: 17, weight: .semibold))
                 Spacer()
                 if destination != .library {
+#if os(macOS)
+                    Button(action: onFolderImport) {
+                        Image(systemName: "folder.badge.plus")
+                            .font(.system(size: 16, weight: .medium))
+                            .frame(width: 38, height: 38)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Mac 文件夹导入")
+#endif
                     Button { model.isShowingSettings = true } label: {
                         Image(systemName: "slider.horizontal.3")
                             .font(.system(size: 16, weight: .medium))
@@ -126,7 +146,14 @@ private struct FilmReviewHome: View {
                 selectedCount: model.selectedIdentifiers.count,
                 actionTitle: dockActionTitle,
                 isActionDisabled: dockActionDisabled,
-                secondaryActionTitle: destination == .film && model.filmQueueMode == .captureQuality ? "暂不处理" : "",
+                secondaryActionTitle: {
+                    guard destination == .film else { return "" }
+                    switch model.filmQueueMode {
+                    case .captureQuality: return "暂不处理"
+                    case .documents: return "加入待删除"
+                    case .groups: return ""
+                    }
+                }(),
                 secondaryAction: performSecondaryDockAction,
                 isLibrarySelecting: isLibrarySelecting,
                 librarySelectionCount: librarySelection.count,
@@ -191,39 +218,58 @@ private struct FilmReviewHome: View {
     private var hasScanResults: Bool {
         model.scanSummary.duplicateGroupCount > 0
             || model.scanSummary.similarGroupCount > 0
+            || model.scanSummary.burstPickGroupCount > 0
             || model.scanSummary.captureQualityCount > 0
+            || model.scanSummary.documentCount > 0
     }
 
     private var scanSummaryBar: some View {
-        HStack(spacing: 8) {
-            Button {
-                model.focusFirstGroup(isDuplicate: true)
-            } label: {
-                Text("\(model.scanSummary.duplicateGroupCount) 组完全重复")
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Button {
+                    model.focusFirstGroup(isDuplicate: true)
+                } label: {
+                    Text("\(model.scanSummary.duplicateGroupCount) 组完全重复")
+                }
+                .disabled(model.scanSummary.duplicateGroupCount == 0)
+                Text("·")
+                Button {
+                    model.focusFirstGroup(isDuplicate: false)
+                } label: {
+                    Text("\(model.scanSummary.similarGroupCount) 组相似")
+                }
+                .disabled(model.scanSummary.similarGroupCount == 0)
+                if model.scanSummary.burstPickGroupCount > 0 {
+                    Text("·")
+                    Button {
+                        model.focusFirstBurstPickGroup()
+                    } label: {
+                        Text("\(model.scanSummary.burstPickGroupCount) 组连拍")
+                    }
+                }
+                Text("·")
+                Button {
+                    model.setFilmQueueMode(.captureQuality)
+                } label: {
+                    Text("\(model.scanSummary.captureQualityCount) 张拍摄质量待看")
+                }
+                .disabled(model.scanSummary.captureQualityCount == 0)
+                Text("·")
+                Button {
+                    model.setFilmQueueMode(.documents)
+                } label: {
+                    Text("\(model.scanSummary.documentCount) 张文档待整理")
+                }
+                .disabled(model.scanSummary.documentCount == 0)
             }
-            .disabled(model.scanSummary.duplicateGroupCount == 0)
-            Text("·")
-            Button {
-                model.focusFirstGroup(isDuplicate: false)
-            } label: {
-                Text("\(model.scanSummary.similarGroupCount) 组相似")
-            }
-            .disabled(model.scanSummary.similarGroupCount == 0)
-            Text("·")
-            Button {
-                model.setFilmQueueMode(.captureQuality)
-            } label: {
-                Text("\(model.scanSummary.captureQualityCount) 张拍摄质量待看")
-            }
-            .disabled(model.scanSummary.captureQualityCount == 0)
-            Spacer(minLength: 0)
+            .font(.system(size: 12, weight: .medium))
+            .buttonStyle(.plain)
+            .foregroundStyle(ReviewPalette.ink)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 9)
         }
-        .font(.system(size: 12, weight: .medium))
-        .buttonStyle(.plain)
-        .foregroundStyle(ReviewPalette.ink)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 9)
         .background(.white.opacity(0.45))
+        .clipped()
     }
 
     private var activeFilmGroup: ReviewGroupSnapshot? {
@@ -233,6 +279,9 @@ private struct FilmReviewHome: View {
     private var focusedFilmAsset: ReviewAssetSnapshot? {
         if model.filmQueueMode == .captureQuality {
             return model.captureQualityQueue.first(where: { $0.localIdentifier == model.focusedAssetID }) ?? model.captureQualityQueue.first
+        }
+        if model.filmQueueMode == .documents {
+            return model.documentQueue.first(where: { $0.localIdentifier == model.focusedAssetID }) ?? model.documentQueue.first
         }
         guard let group = activeFilmGroup else { return nil }
         if let focused = model.focusedAssetID,
@@ -247,6 +296,7 @@ private struct FilmReviewHome: View {
         case .film:
             guard let asset = focusedFilmAsset else { return "" }
             if model.filmQueueMode == .captureQuality { return model.filmDockTitle(forCaptureQuality: asset) }
+            if model.filmQueueMode == .documents { return "忽略文档" }
             guard let group = activeFilmGroup else { return "" }
             return model.filmDockTitle(for: asset, in: group)
         case .confirmation:
@@ -261,7 +311,7 @@ private struct FilmReviewHome: View {
         switch destination {
         case .film:
             guard let asset = focusedFilmAsset else { return true }
-            if model.filmQueueMode == .captureQuality { return asset.isHidden || model.isDeleting }
+            if model.filmQueueMode != .groups { return asset.isHidden || model.isDeleting }
             guard let group = activeFilmGroup else { return true }
             return model.isFilmDockDisabled(for: asset, in: group)
         case .confirmation:
@@ -277,6 +327,8 @@ private struct FilmReviewHome: View {
             guard let asset = focusedFilmAsset else { return }
             if model.filmQueueMode == .captureQuality {
                 model.performCaptureQualityDockAction(for: asset)
+            } else if model.filmQueueMode == .documents {
+                model.setDecision(.ignore, for: asset)
             } else if let group = activeFilmGroup {
                 _ = model.performFilmDockAction(for: asset, in: group)
             }
@@ -288,8 +340,9 @@ private struct FilmReviewHome: View {
     }
 
     private func performSecondaryDockAction() {
-        guard model.filmQueueMode == .captureQuality, let asset = focusedFilmAsset else { return }
-        model.ignoreCaptureQualityAsset(asset)
+        guard let asset = focusedFilmAsset else { return }
+        if model.filmQueueMode == .captureQuality { model.ignoreCaptureQualityAsset(asset) }
+        if model.filmQueueMode == .documents { model.addCaptureQualityToConfirmation([asset.localIdentifier]) }
     }
 
     private func addLibrarySelectionToConfirmation() {
@@ -319,8 +372,13 @@ private final class ReviewCenterModel: ObservableObject {
     @Published var isConfirmationPendingPane = true
     @Published private(set) var accessState = PhotoAccessState(status: PHPhotoLibrary.authorizationStatus(for: .readWrite))
 
-    private let repository: MetadataRepository
+    private var repository: MetadataRepository
+    private let metadataContext: ModelContext
     private var deviceLocalRepository: DeviceLocalRepository?
+    private var syncContainer: ModelContainer?
+    private var syncReconciler: SyncReconciler?
+    @Published private(set) var pendingConfirmations: [IdentityConfirmationItem] = []
+    @Published private(set) var syncAvailabilityMessage: String?
     private var photoAlbumMembers = Set<String>()
     private var keeperByGroupID: [UUID: String] = [:]
     private var confirmationGroupIDs: [String: UUID] = [:]
@@ -329,7 +387,21 @@ private final class ReviewCenterModel: ObservableObject {
     private var visualAnalysisWork: (@MainActor () async throws -> VisualAnalysisResult)?
 
     init(context: ModelContext) {
+        metadataContext = context
         repository = MetadataRepository(context: context)
+    }
+
+    var folderMetadataContext: ModelContext { metadataContext }
+
+    func useSyncContainer(_ container: ModelContainer?, unavailableMessage: String? = nil) {
+        syncAvailabilityMessage = unavailableMessage
+        guard syncContainer !== container else { return }
+        syncContainer = container
+        if let container {
+            let syncContext = ModelContext(container)
+            repository = MetadataRepository(context: metadataContext, syncContext: syncContext)
+            syncReconciler = SyncReconciler(syncContext: syncContext, metadataContext: metadataContext)
+        }
     }
 
     func useDeviceLocalContainer(_ container: ModelContainer?) {
@@ -367,7 +439,13 @@ private final class ReviewCenterModel: ObservableObject {
             )
             let keeperID = plan?.keeperID
             let sortedMembers = members.sorted { $0.localIdentifier < $1.localIdentifier }
-            let groupTitle = sortedMembers.first?.suggestions.first(where: { $0.groupID == groupID })?.kindRaw == SuggestionKind.exactDuplicate.rawValue ? "完全重复" : "相似照片"
+            let groupKind = sortedMembers.first?.suggestions.first(where: { $0.groupID == groupID })?.kindRaw
+            let groupTitle: String
+            switch groupKind {
+            case SuggestionKind.exactDuplicate.rawValue: groupTitle = "完全重复"
+            case SuggestionKind.burstPick.rawValue: groupTitle = "连拍优选"
+            default: groupTitle = "相似照片"
+            }
             var deletableIDs = Set(plan?.deleteSuggestionIDs ?? [])
             if keeperID != nil {
                 deletableIDs.formUnion(members.filter {
@@ -401,18 +479,21 @@ private final class ReviewCenterModel: ObservableObject {
         )
     }
 
+    var documentQueue: [ReviewAssetSnapshot] {
+        snapshot.assets.filter { asset in
+            asset.cleanupLane == CleanupLane.documents.rawValue
+                && asset.decision != .ignore
+                && asset.decision != .deleted
+                && asset.suggestions.contains { $0.kindRaw == SuggestionKind.documentOrganization.rawValue }
+        }.sorted { ($0.creationDate ?? .distantPast) > ($1.creationDate ?? .distantPast) }
+    }
+
     var scanSummary: ScanSummary {
         ScanSummary(
             groupTitles: groups.map(\.title),
-            captureQualityCount: captureQualityQueue.count
+            captureQualityCount: captureQualityQueue.count,
+            documentCount: documentQueue.count
         )
-    }
-
-    var unsupportedCount: Int {
-        let skippedImages = libraryPhotos.reduce(into: 0) { count, asset in
-            if case .skip = classify(MediaFacts(asset: asset)) { count += 1 }
-        }
-        return skippedImages + manualVideos.count
     }
 
     func assets(for tag: ReviewTagSnapshot) -> [ReviewAssetSnapshot] {
@@ -424,6 +505,10 @@ private final class ReviewCenterModel: ObservableObject {
         defer { isLoading = false }
         accessState = PhotoAccessState(status: PHPhotoLibrary.authorizationStatus(for: .readWrite))
         do {
+            if let syncReconciler {
+                let result = try syncReconciler.reconcile()
+                pendingConfirmations = result.pendingConfirmations
+            }
             let storedSnapshot = try repository.reviewSnapshot()
             let localVisionSignals = try deviceLocalRepository?.visionTieBreakSignals() ?? [:]
             let photoAssets = PHAsset.fetchAssets(withLocalIdentifiers: storedSnapshot.assets.map(\.localIdentifier), options: nil)
@@ -493,6 +578,10 @@ private final class ReviewCenterModel: ObservableObject {
                 if !captureQualityQueue.contains(where: { $0.localIdentifier == focusedAssetID }) {
                     focusedAssetID = captureQualityQueue.first?.localIdentifier
                 }
+            case .documents:
+                if !documentQueue.contains(where: { $0.localIdentifier == focusedAssetID }) {
+                    focusedAssetID = documentQueue.first?.localIdentifier
+                }
             }
             let visibleIDs = Set(snapshot.assets.map(\.localIdentifier))
                 .union(libraryPhotos.map(\.localIdentifier))
@@ -544,6 +633,7 @@ private final class ReviewCenterModel: ObservableObject {
     func chooseKeeper(_ asset: ReviewAssetSnapshot, in group: ReviewGroupSnapshot) {
         do {
             try repository.setDecision(localIdentifier: asset.localIdentifier, intent: .keep)
+            try repository.recordGroupReview(memberLocalIdentifiers: group.assets.map(\.localIdentifier), keeperLocalIdentifier: asset.localIdentifier)
             keeperByGroupID[group.id] = asset.localIdentifier
             focusedAssetID = asset.localIdentifier
             selectedIdentifiers.remove(asset.localIdentifier)
@@ -563,6 +653,10 @@ private final class ReviewCenterModel: ObservableObject {
            keeper.decision != .favorite {
             do {
                 try repository.setDecision(localIdentifier: keeper.localIdentifier, intent: .keep)
+                try repository.recordGroupReview(
+                    memberLocalIdentifiers: group.assets.map(\.localIdentifier),
+                    keeperLocalIdentifier: keeper.localIdentifier
+                )
                 keeperByGroupID[group.id] = keeper.localIdentifier
                 selectedIdentifiers.remove(keeper.localIdentifier)
                 load()
@@ -585,7 +679,10 @@ private final class ReviewCenterModel: ObservableObject {
         var skipped = 0
         for identifier in Set(identifiers) {
             guard let asset = assetsByIdentifier[identifier],
-                  asset.suggestions.contains(where: { $0.kindRaw == SuggestionKind.captureQuality.rawValue }) else {
+                  asset.suggestions.contains(where: {
+                      $0.kindRaw == SuggestionKind.captureQuality.rawValue
+                          || $0.kindRaw == SuggestionKind.documentOrganization.rawValue
+                  }) else {
                 skipped += 1
                 continue
             }
@@ -600,7 +697,7 @@ private final class ReviewCenterModel: ObservableObject {
             added += 1
         }
         statusMessage = skipped == 0
-            ? "已将 \(added) 张画质待复核照片加入删除确认，请逐张检查后统一确认。"
+            ? "已将 \(added) 张加入删除确认，请逐张检查后统一确认。"
             : "已加入 \(added) 张，另有 \(skipped) 张受保护或已不可用，未加入。"
     }
 
@@ -675,8 +772,10 @@ private final class ReviewCenterModel: ObservableObject {
             if let group = groups.first(where: { $0.id == activeGroupID }) {
                 focusedAssetID = group.keeperID ?? group.assets.first?.localIdentifier
             }
-        } else {
+        } else if mode == .captureQuality {
             focusedAssetID = captureQualityQueue.first?.localIdentifier
+        } else {
+            focusedAssetID = documentQueue.first?.localIdentifier
         }
     }
 
@@ -684,6 +783,13 @@ private final class ReviewCenterModel: ObservableObject {
         setFilmQueueMode(.groups)
         let prefix = isDuplicate ? "完全重复" : "相似照片"
         guard let group = groups.first(where: { $0.title.hasPrefix(prefix) }) else { return }
+        activeGroupID = group.id
+        focusedAssetID = group.keeperID ?? group.assets.first?.localIdentifier
+    }
+
+    func focusFirstBurstPickGroup() {
+        setFilmQueueMode(.groups)
+        guard let group = groups.first(where: { $0.title.hasPrefix("连拍优选") }) else { return }
         activeGroupID = group.id
         focusedAssetID = group.keeperID ?? group.assets.first?.localIdentifier
     }
@@ -805,7 +911,7 @@ private final class ReviewCenterModel: ObservableObject {
             }
             self.load()
             let summary = self.scanSummary
-            self.statusMessage = "扫描完成：\(summary.duplicateGroupCount) 组完全重复、\(summary.similarGroupCount) 组相似、\(summary.captureQualityCount) 张拍摄质量待看。"
+            self.statusMessage = "扫描完成：\(summary.duplicateGroupCount) 组完全重复、\(summary.similarGroupCount) 组相似、\(summary.burstPickGroupCount) 组连拍、\(summary.captureQualityCount) 张拍摄质量、\(summary.documentCount) 张文档待整理。"
         }
     }
 
@@ -1080,6 +1186,17 @@ private final class ReviewCenterModel: ObservableObject {
         }
     }
 
+    func openInPhotosApp() {
+        Task { @MainActor in
+            switch await OpenInPhotosApp.open() {
+            case .success:
+                statusMessage = "已打开照片 App。系统未提供跳到单张的公开接口，请自行定位。"
+            case .failure:
+                statusMessage = "无法打开照片 App。"
+            }
+        }
+    }
+
     func clearDecision(for asset: ReviewAssetSnapshot) {
         do {
             try repository.clearDecision(localIdentifier: asset.localIdentifier)
@@ -1144,6 +1261,7 @@ private final class ReviewCenterModel: ObservableObject {
         do {
             try deviceLocalRepository?.clearAllLocalData()
             try repository.clearAllLocalData()
+            if let syncContainer { try SyncRepository(context: ModelContext(syncContainer)).clearAll() }
             selectedIdentifiers.removeAll()
             confirmationGroupIDs.removeAll()
             keeperByGroupID.removeAll()
@@ -1156,6 +1274,20 @@ private final class ReviewCenterModel: ObservableObject {
             load()
             statusMessage = "清空失败：\(error.localizedDescription)"
         }
+    }
+
+    func confirmIdentity(_ item: IdentityConfirmationItem, localIdentifier: String) {
+        do {
+            try syncReconciler?.confirm(item: item, boundLocalIdentifier: localIdentifier)
+            load()
+        } catch { statusMessage = "匹配确认失败：\(error.localizedDescription)" }
+    }
+
+    func skipIdentity(_ item: IdentityConfirmationItem) {
+        do {
+            try syncReconciler?.skip(item: item)
+            pendingConfirmations.removeAll { $0.id == item.id }
+        } catch { statusMessage = "跳过匹配失败：\(error.localizedDescription)" }
     }
 
     func confirmDeletion() async {
@@ -1410,6 +1542,9 @@ private struct CompactFilmPage: View {
         if model.filmQueueMode == .captureQuality {
             return model.captureQualityQueue.first(where: { $0.localIdentifier == model.focusedAssetID }) ?? model.captureQualityQueue.first
         }
+        if model.filmQueueMode == .documents {
+            return model.documentQueue.first(where: { $0.localIdentifier == model.focusedAssetID }) ?? model.documentQueue.first
+        }
         guard let group = activeGroup else { return nil }
         if let focused = model.focusedAssetID,
            let match = group.assets.first(where: { $0.localIdentifier == focused }) {
@@ -1429,7 +1564,11 @@ private struct CompactFilmPage: View {
                     startPage
                 }
             } else if let asset = focusedAsset {
-                captureQualityWorkbench(asset: asset)
+                if model.filmQueueMode == .documents {
+                    documentWorkbench(asset: asset)
+                } else {
+                    captureQualityWorkbench(asset: asset)
+                }
             } else {
                 startPage
             }
@@ -1440,7 +1579,8 @@ private struct CompactFilmPage: View {
                 ReviewZoomCover(
                     localIdentifier: asset.localIdentifier,
                     isLivePhoto: asset.mediaKind == AnalyzableKind.livePhoto.rawValue,
-                    isPresented: $isShowingZoom
+                    isPresented: $isShowingZoom,
+                    onOpenInPhotos: model.openInPhotosApp
                 )
             }
         }
@@ -1450,7 +1590,8 @@ private struct CompactFilmPage: View {
                 ReviewZoomCover(
                     localIdentifier: asset.localIdentifier,
                     isLivePhoto: asset.mediaKind == AnalyzableKind.livePhoto.rawValue,
-                    isPresented: $isShowingZoom
+                    isPresented: $isShowingZoom,
+                    onOpenInPhotos: model.openInPhotosApp
                 )
                 .frame(minWidth: 720, minHeight: 520)
             }
@@ -1694,6 +1835,35 @@ private struct CompactFilmPage: View {
         .id(asset.localIdentifier)
     }
 
+    private func documentWorkbench(asset: ReviewAssetSnapshot) -> some View {
+        VStack(spacing: 14) {
+            Color.clear
+                .overlay {
+                    ReviewLargeImage(
+                        localIdentifier: asset.localIdentifier,
+                        isLivePhoto: asset.mediaKind == AnalyzableKind.livePhoto.rawValue,
+                        targetSize: CGSize(width: 1400, height: 1400),
+                        allowsNetworkAccess: true
+                    )
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(ReviewPalette.paperShade)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            Text("文档整理 · 白底文字页不会进入拍摄质量建议")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("忽略") { model.setDecision(.ignore, for: asset) }
+                Button("加入待删除") { model.addCaptureQualityToConfirmation([asset.localIdentifier]) }
+                    .buttonStyle(.borderedProminent)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .padding(.bottom, 88)
+    }
+
 }
 
 private struct ScanConfirmationSheet: View {
@@ -1734,6 +1904,46 @@ private struct ScanConfirmationSheet: View {
     }
 }
 
+/// Custom tabs — macOS `.pickerStyle(.segmented)` overflows in a ~286pt sidebar and paints
+/// a clipped vertical remnant of the segment titles along the leading edge.
+private struct FilmQueueModeTabs: View {
+    let mode: FilmQueueMode
+    let onSelect: (FilmQueueMode) -> Void
+
+    var body: some View {
+        HStack(spacing: 3) {
+            tab(.groups, title: "重复与相似")
+            tab(.captureQuality, title: "拍摄质量")
+            tab(.documents, title: "文档整理")
+        }
+        .padding(3)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private func tab(_ value: FilmQueueMode, title: String) -> some View {
+        Button {
+            onSelect(value)
+        } label: {
+            Text(title)
+                .font(.system(size: 12, weight: mode == value ? .semibold : .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(ReviewPalette.ink)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .background {
+                    if mode == value {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(.white)
+                            .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 private struct RegularFilmPage: View {
     @ObservedObject var model: ReviewCenterModel
 
@@ -1748,20 +1958,10 @@ private struct RegularFilmPage: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 4)
-                Picker("底片内容", selection: Binding(
-                    get: { model.filmQueueMode },
-                    set: { mode in
-                        guard mode != model.filmQueueMode else { return }
-                        // The segmented control can write its binding during a view update.
-                        Task { @MainActor in
-                            model.setFilmQueueMode(mode)
-                        }
-                    }
-                )) {
-                    Text("重复与相似").tag(FilmQueueMode.groups)
-                    Text("拍摄质量").tag(FilmQueueMode.captureQuality)
+                FilmQueueModeTabs(mode: model.filmQueueMode) { mode in
+                    guard mode != model.filmQueueMode else { return }
+                    model.setFilmQueueMode(mode)
                 }
-                .pickerStyle(.segmented)
                 ScrollView {
                     LazyVStack(spacing: 8) {
                         if model.filmQueueMode == .groups {
@@ -1788,7 +1988,7 @@ private struct RegularFilmPage: View {
                             }
                             .buttonStyle(.plain)
                             }
-                        } else {
+                        } else if model.filmQueueMode == .captureQuality {
                             ForEach(model.captureQualityQueue) { asset in
                                 Button { model.focusCaptureQualityAsset(asset) } label: {
                                     VStack(alignment: .leading, spacing: 6) {
@@ -1809,33 +2009,104 @@ private struct RegularFilmPage: View {
                                 }
                                 .buttonStyle(.plain)
                             }
+                        } else {
+                            ForEach(model.documentQueue) { asset in
+                                Button { model.focusedAssetID = asset.localIdentifier } label: {
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text(asset.creationDate?.formatted(date: .abbreviated, time: .shortened) ?? "日期未知")
+                                            .font(.system(size: 13, weight: .semibold))
+                                        Text("文档或白底文字页")
+                                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                                        ReviewThumbnail(localIdentifier: asset.localIdentifier)
+                                            .frame(height: 88).frame(maxWidth: .infinity).clipped()
+                                    }
+                                    .foregroundStyle(ReviewPalette.ink).padding(8)
+                                    .background(model.focusedAssetID == asset.localIdentifier ? ReviewPalette.paperShade : .clear, in: RoundedRectangle(cornerRadius: 12))
+                                }.buttonStyle(.plain)
+                            }
                         }
                     }
                 }
                 .scrollIndicators(.hidden)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14)
             .padding(.top, 16)
-            .frame(width: 286)
+            .frame(width: 300, alignment: .topLeading)
+            .fixedSize(horizontal: true, vertical: false)
+            .clipped()
+            .zIndex(1)
 
             Rectangle()
                 .fill(ReviewPalette.ink.opacity(0.12))
                 .frame(width: 1)
+                .zIndex(1)
 
-            if model.filmQueueMode == .groups,
-               let group = model.groups.first(where: { $0.id == model.activeGroupID }) {
-                RegularFilmDetail(group: group, model: model)
-                    .id(group.id)
-            } else if model.filmQueueMode == .captureQuality,
-                      let asset = model.captureQualityQueue.first(where: { $0.localIdentifier == model.focusedAssetID })
-                        ?? model.captureQualityQueue.first {
-                RegularCaptureQualityDetail(asset: asset, model: model)
-                    .id(asset.localIdentifier)
-            } else {
-                ContentUnavailableView(model.filmQueueMode == .groups ? "还没有可审核的重复组" : "没有待查看的拍摄质量照片", systemImage: "checkmark.circle")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Group {
+                if model.filmQueueMode == .groups,
+                   let group = model.groups.first(where: { $0.id == model.activeGroupID }) {
+                    RegularFilmDetail(group: group, model: model)
+                        .id(group.id)
+                } else if model.filmQueueMode == .captureQuality,
+                          let asset = model.captureQualityQueue.first(where: { $0.localIdentifier == model.focusedAssetID })
+                            ?? model.captureQualityQueue.first {
+                    RegularCaptureQualityDetail(asset: asset, model: model)
+                        .id(asset.localIdentifier)
+                } else if model.filmQueueMode == .documents,
+                          let asset = model.documentQueue.first(where: { $0.localIdentifier == model.focusedAssetID }) ?? model.documentQueue.first {
+                    RegularDocumentDetail(asset: asset, model: model)
+                        .id(asset.localIdentifier)
+                } else {
+                    ContentUnavailableView(emptyQueueTitle(model.filmQueueMode), systemImage: "checkmark.circle")
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ReviewPalette.paper)
+            .clipped()
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
+    }
+}
+
+private func emptyQueueTitle(_ mode: FilmQueueMode) -> String {
+    switch mode {
+    case .groups: "还没有可审核的重复组"
+    case .captureQuality: "没有待查看的拍摄质量照片"
+    case .documents: "没有待整理的文档"
+    }
+}
+
+private struct RegularDocumentDetail: View {
+    let asset: ReviewAssetSnapshot
+    @ObservedObject var model: ReviewCenterModel
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Color.clear
+                .overlay {
+                    ReviewLargeImage(
+                        localIdentifier: asset.localIdentifier,
+                        isLivePhoto: asset.mediaKind == AnalyzableKind.livePhoto.rawValue,
+                        targetSize: CGSize(width: 1600, height: 1600),
+                        allowsNetworkAccess: true
+                    )
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(ReviewPalette.paperShade)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            Text("文档或白底文字页已从拍摄质量队列分流。")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Button("忽略") { model.setDecision(.ignore, for: asset) }
+                Button("加入待删除") { model.addCaptureQualityToConfirmation([asset.localIdentifier]) }
+                    .buttonStyle(.borderedProminent)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(20)
+        .padding(.bottom, 88)
     }
 }
 
@@ -2058,6 +2329,7 @@ private struct FilmContactSheet: View {
                         .buttonStyle(.plain)
                         .contextMenu {
                             Button("设为留下") { model.chooseKeeper(asset, in: group) }
+                            Button("在照片 App 中查看") { model.openInPhotosApp() }
                             Button(model.selectedIdentifiers.contains(asset.localIdentifier) ? "从确认清单移除" : "加入确认清单") {
                                 model.toggleSelection(for: asset)
                             }
@@ -2892,6 +3164,7 @@ private struct ReviewZoomCover: View {
     var isLivePhoto = false
     var isVideo = false
     @Binding var isPresented: Bool
+    var onOpenInPhotos: () -> Void = {}
     @State private var scale = 1.0
     @GestureState private var magnification = 1.0
 
@@ -2930,6 +3203,9 @@ private struct ReviewZoomCover: View {
             VStack {
                 HStack {
                     Spacer()
+                    Button("在照片 App 中查看", action: onOpenInPhotos)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(.white)
                     Button {
                         isPresented = false
                     } label: {
@@ -3237,6 +3513,7 @@ private struct ReviewSettingsView: View {
     @State private var showingClearConfirmation = false
     @State private var showingResetConfirmation = false
     @State private var includesCaptureQuality = true
+    @State private var deferredConfirmationIDs: Set<String> = []
 
     var body: some View {
         NavigationStack {
@@ -3262,18 +3539,10 @@ private struct ReviewSettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                     settingsBlock(title: "图库说明") {
-                        Text("视频、连拍、RAW、动图等暂不参与自动分析。")
-                            .font(.system(size: 14))
                         Text(PhotoAccessCopy.livePhotoNote)
+                            .font(.system(size: 14))
+                        Text("连拍可在「连拍优选」中按组审核。识别出的文档归入「文档整理」。")
                             .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                        ForEach([SkipReason.video, .burst, .raw, .animation], id: \.rawValue) { reason in
-                            Text("· \(reason.title)")
-                                .font(.system(size: 13))
-                                .foregroundStyle(.secondary)
-                        }
-                        Text("\(model.unsupportedCount) 项可在系统照片 App 中查看。")
-                            .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     settingsBlock(title: "用户标签") {
@@ -3304,6 +3573,44 @@ private struct ReviewSettingsView: View {
                         Text("删除标签只移除标签及其关联，不会删除照片。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    }
+                    settingsBlock(title: "跨设备同步") {
+                        Text("同步收藏、标签、决定和组审核结果。不同步照片、缩略图和人脸数据。")
+                            .font(.system(size: 14))
+                        if let message = model.syncAvailabilityMessage {
+                            Text(message).font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            let visible = model.pendingConfirmations.filter { !deferredConfirmationIDs.contains($0.id) }
+                            if visible.isEmpty {
+                                Text(model.pendingConfirmations.isEmpty
+                                      ? "同步已启用，当前没有待确认匹配。"
+                                      : "其余匹配已延后，关闭设置后再打开可继续确认。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            } else {
+                                Text("待确认的匹配（\(visible.count)）")
+                                    .font(.system(size: 14, weight: .medium))
+                                ForEach(visible) { item in
+                                    VStack(alignment: .leading, spacing: 8) {
+                                        Text("\(item.intentSummary) · \(item.candidateLocalIdentifiers.count) 个候选")
+                                        ForEach(item.candidateLocalIdentifiers, id: \.self) { identifier in
+                                            HStack {
+                                                ReviewThumbnail(localIdentifier: identifier, allowsNetworkAccess: false)
+                                                    .frame(width: 48, height: 48).clipped()
+                                                Button("就是这张") { model.confirmIdentity(item, localIdentifier: identifier) }
+                                            }
+                                        }
+                                        HStack(spacing: 12) {
+                                            Button("稍后") { deferredConfirmationIDs.insert(item.id) }
+                                                .font(.system(size: 13, weight: .medium))
+                                            Button("都不是", role: .destructive) { model.skipIdentity(item) }
+                                        }
+                                        Text("点「稍后」仅暂时收起，不会跳过同步项。")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    .padding(.vertical, 6)
+                                }
+                            }
+                        }
                     }
                     settingsBlock(title: "分析数据") {
                         Button("清空扫描结果和系统建议", role: .destructive) { showingClearConfirmation = true }
@@ -3371,6 +3678,7 @@ private struct ReviewSettingsView: View {
 
 private struct ReviewThumbnail: View {
     let localIdentifier: String
+    var allowsNetworkAccess = true
     var targetSize: CGSize = CGSize(width: 360, height: 360)
     @StateObject private var loader = ReviewThumbnailLoader()
 
@@ -3388,7 +3696,7 @@ private struct ReviewThumbnail: View {
         }
         .background(.quaternary)
         .task(id: "\(localIdentifier)-\(Int(targetSize.width))") {
-            loader.load(localIdentifier, targetSize: targetSize, allowsNetworkAccess: true)
+            loader.load(localIdentifier, targetSize: targetSize, allowsNetworkAccess: allowsNetworkAccess)
         }
         .onDisappear { loader.cancel() }
     }

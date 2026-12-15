@@ -130,6 +130,7 @@ public final class ExactDuplicateIndexer {
     private static func analyzableAssets() -> [PHAsset] {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
+        options.includeAllBurstAssets = true
         let results = PHAsset.fetchAssets(with: options)
         var assets: [PHAsset] = []
         assets.reserveCapacity(results.count)

@@ -1,8 +1,10 @@
 # PhotoMind 开发计划
 
-日期：2026-12-11。阶段 0 至阶段 5 已实现主要业务代码和 iPhone、iPad、Mac 审核页面；阶段 4 的“在照片 App 中打开单张照片”仍未实现。R1 审核体验已改：空状态「开始整理」、单组工作台、短标签与理由、点图放大、设置页相纸换皮；App 图标另定。审核删除行为、照片库权限和真实照片数据仍需在模拟器或设备上试用。
+日期：2026-12-15。阶段 0 至阶段 5 已实现主要业务代码和 iPhone、iPad、Mac 审核页面。近端收尾设计与实现计划见 `Docs/superpowers/specs/2026-12-14-near-term-wrapup-design.md` 与 `Docs/superpowers/plans/2026-12-14-near-term-wrapup.md`：阶段 4「在照片 App 中打开」按「仅启动 App、不 deep link 单张」交付；阶段 6 按「同步子集」而非整库 CloudKit 交付。R1 审核体验已改：空状态「开始整理」、单组工作台、短标签与理由、点图放大、设置页相纸换皮；App 图标另定。审核删除行为、照片库权限和真实照片数据仍需在模拟器或设备上试用（清单：`Docs/superpowers/plans/2026-12-14-device-verification-checklist.md`）。
 
-本轮补入可解释质量算法一期与 Vision 二期：视觉分析版本为 3，质量评分基于分块清晰度、曝光裁切、对比度和分辨率；相似组经双哈希、颜色及时序筛选后，仅对暧昧对运行本机 Feature Print 复核，并对 close-call 人物近照尝试眼部信号破平局。Vision 对数受 800 对上限约束，检测到特征塌缩或请求失败时保留一期分组。面部信号保存在设备本地容器，系统连拍仍按决定暂不分析。PhotoLibraryKit 24 项、PhotoDataKit 9 项测试通过。完整 Xcode scheme 构建仍受用户目录缓存权限与 CoreSimulator 服务不可用影响，需在正常 Xcode 环境复核。
+本轮已实现质量分流与媒体扩面：静图、Live Photo、RAW、动图及连拍帧进入本地静图分析；连拍优选只用系统 `burstIdentifier` 分组。白底文字页 / 文档进入独立「文档整理」队列，不参加近重复分组；分流以纸面亮度与 OCR 证据为准，Vision 弱标签与人脸/夜景不得单独推进文档队列（见 `Docs/DECISIONS.md`）。macOS 可通过 security-scoped bookmark 扫描本地文件夹，图片就地分析，视频供预览和手动整理，确认后移入系统废纸篓。文件夹素材不导入 Photos，也不进入 CloudKit。个人开发账号下 `isCloudKitSyncEnabled = false`，不启用 iCloud 同步容器签名。
+
+此前视觉分析使用经典指标筛选相似候选，再对暧昧对运行本机 Feature Print 复核，并对 close-call 人物近照尝试眼部信号破平局。面部信号保存在设备本地容器。完整 Xcode scheme 构建仍需在正常 Xcode 环境复核。
 
 分析入口收敛到底片、确认、相册三栏，扫描、结果摘要和拍摄质量审核统一放在底片。
 
@@ -18,7 +20,7 @@
 
 完成标准：
 
-- Live Photo 被分类为可分析；连拍、RAW、动图、普通视频被分类为暂不支持。
+- 静图、Live Photo、RAW、动图和连拍帧可分析；普通视频仍只支持手动加入确认清单。
 - 精确哈希计划不允许联网，并且不把 Live Photo 配对视频算进哈希。
 - 替换建议之后，用户决定还在。
 - 人脸模型只出现在设备本地容器。
@@ -80,16 +82,16 @@ swift test --package-path Packages/PhotoDataKit
 
 ## 阶段 4：审核和安全删除
 
-实现状态：已加入重复组审核、按设备尺寸适配的底片页面、受保护照片过滤、普通视频手动加入、确认清单及 PhotoKit 逐项删除。删除成功后记录 `.deleted`，并区分照片删除失败与删除记录保存失败。没有使用未经证实的 Photos URL scheme。“在照片 App 中打开单张照片”尚未实现。
+实现状态：已加入重复组审核、按设备尺寸适配的底片页面、受保护照片过滤、普通视频手动加入、确认清单及 PhotoKit 逐项删除。删除成功后记录 `.deleted`，并区分照片删除失败与删除记录保存失败。近端收尾计划交付「在照片 App 中查看」：仅启动系统照片应用，不使用带资产参数的 deep link；文案不承诺跳到单张。
 
 目标：第一次真正删除一张照片。
 
 - 用已有的 `planGroupReview` 决定组内推荐保留的一张，以及可以进入删除建议的其余照片。
-- 审核页支持并排、放大、在照片 App 中打开。Mac 快捷键：保留、跳过、下一张。
+- 审核页支持并排、放大、在照片 App 中查看（仅启动）。Mac 快捷键：保留、跳过、下一张。
 - 确认页列出张数、缩略图和体积。体积使用 `StorageEstimate`：有未知字节时明确说「大小未知」，不把它显示成 0 字节。
 - 确认文案使用 `DeletionCopy.recentlyDeleted`。
 - 逐张调用 PhotoKit 删除。失败的保持原决定，成功的记成已删除。
-- 普通视频仍然不分析，但可以手动放进这次确认。连拍和 RAW 继续不能自动进入删除建议。
+- 普通视频仍然不分析，但可以手动放进这次确认。连拍优选与 RAW/动图可进入分析；文档进文档整理，不进拍摄质量。
 
 完成标准：受保护的照片不会出现在默认删除列表里。确认前不调用删除接口。删掉一张 Live Photo 时，静图和配对视频作为同一个资源进入最近删除。
 
@@ -103,15 +105,16 @@ swift test --package-path Packages/PhotoDataKit
 
 ## 阶段 6：元数据同步验证
 
-不作为阶段 4 能使用的前提。
+不作为阶段 4 能使用的前提。实现计划：`Docs/superpowers/plans/2026-12-14-near-term-wrapup.md`。
 
-- 只把元数据容器改成可同步。设备本地容器保持 `cloudKitDatabase: .none`。
-- 同步收藏、标签、决定和组审核结果。不同步原图、缩略图、人脸特征。
-- 身份匹配继续使用 `compareIdentity`。结果是 `uncertain` 时让用户确认。
+实现状态：已加入独立 sync 容器和决定、标签关联、组审核记录的双写，以及按身份比较的启动 reconciliation 与待确认队列。metadata 与 deviceLocal 继续使用 `cloudKitDatabase: .none`。默认 `PhotoStores.isCloudKitSyncEnabled = false`（个人 Team 无法挂 iCloud）；打开开关并配置付费 Team 容器后，才走 `.private("iCloud.com.photomind")`。CloudKit 容器签名、双设备同步和真机交互仍需按验证清单手动完成。
+
+- 本机 UI 仍按 `assetID` 读写决定与标签；写入时双写 `Synced*`（同步启用时）。
+- 启动后用 `compareIdentity` 映射到本机资产；`uncertain` 或多候选时进入确认队列，禁止静默合并。
+- 不同步原图、缩略图、人脸特征、文件夹 bookmark。
 
 ## 以后单独开计划
 
 - 地点和旅行。做之前先写明地理编码会把坐标发给 Apple。
 - 人物。人脸数据留在设备本地容器。默认宁拆不并。
-- Mac 文件夹导入：处理从相机、大疆无人机、DJI Pocket、影石拷到 Mac 上的照片和视频。这是照片库之外的第二条入口。
-- 连拍优选、普通视频画质分析、审美模型、小组件和壁纸相册。
+- 普通视频画质分析、审美模型、小组件和壁纸相册。

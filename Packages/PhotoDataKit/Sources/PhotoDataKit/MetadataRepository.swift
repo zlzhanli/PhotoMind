@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import PhotoLibraryKit
+import Photos
 import SwiftData
 
 public struct DeletionRecordInput: Sendable {
@@ -28,9 +29,11 @@ public struct DeletionRecordInput: Sendable {
 @MainActor
 public final class MetadataRepository {
     private let context: ModelContext
+    private let syncRepository: SyncRepository?
 
-    public init(context: ModelContext) {
+    public init(context: ModelContext, syncContext: ModelContext? = nil) {
         self.context = context
+        syncRepository = syncContext.map(SyncRepository.init(context:))
     }
 
     public func decision(for assetID: UUID) throws -> DecisionRecord? {
@@ -100,16 +103,19 @@ public final class MetadataRepository {
         guard !tags.contains(where: { $0.name.localizedCaseInsensitiveCompare(normalized) == .orderedSame }) else { return }
         context.insert(TagRecord(name: normalized))
         try context.save()
+        try syncRepository?.upsertTag(name: normalized)
     }
 
     public func deleteTag(id: UUID) throws {
         for assignment in try context.fetch(FetchDescriptor<TagAssignmentRecord>()) where assignment.tagID == id {
             context.delete(assignment)
         }
-        if let tag = try context.fetch(FetchDescriptor<TagRecord>()).first(where: { $0.id == id }) {
+        let tag = try context.fetch(FetchDescriptor<TagRecord>()).first(where: { $0.id == id })
+        if let tag {
             context.delete(tag)
         }
         try context.save()
+        if let tag { try syncRepository?.deleteTag(name: tag.name) }
     }
 
     public func assignTag(id tagID: UUID, to localIdentifier: String, assigned: Bool) throws {
@@ -122,6 +128,10 @@ public final class MetadataRepository {
             context.delete(existing)
         }
         try context.save()
+        if let tag = try context.fetch(FetchDescriptor<TagRecord>()).first(where: { $0.id == tagID }),
+           let identity = try identityEvidence(for: asset) {
+            try syncRepository?.upsertTagAssignment(name: tag.name, evidence: identity, assigned: assigned)
+        }
     }
 
     public func clearAnalysisAndSuggestions() throws {
@@ -167,6 +177,80 @@ public final class MetadataRepository {
             context.rollback()
             throw error
         }
+    }
+
+    public func identityEvidence(for asset: PhotoAssetRecord) throws -> IdentityEvidence? {
+        guard !asset.localIdentifier.hasPrefix("folder:") else { return nil }
+        let assetID = asset.id
+        let identities = try context.fetch(FetchDescriptor<PhotoIdentityRecord>(predicate: #Predicate { $0.assetID == assetID }))
+        let identity = identities.first
+        let fingerprint = identity?.contentFingerprint.isEmpty == false ? identity?.contentFingerprint : asset.exactHash
+        let width = identity.flatMap { $0.pixelWidth > 0 ? $0.pixelWidth : nil } ?? asset.pixelWidth
+        let height = identity.flatMap { $0.pixelHeight > 0 ? $0.pixelHeight : nil } ?? asset.pixelHeight
+        let cloudIdentifier: String
+        if let existing = identity?.cloudIdentifier, !existing.isEmpty {
+            cloudIdentifier = existing
+        } else {
+            let mapping = PHPhotoLibrary.shared().cloudIdentifierMappings(forLocalIdentifiers: [asset.localIdentifier])
+            cloudIdentifier = mapping[asset.localIdentifier].flatMap { try? $0.get() }.map(Self.cloudIdentifierString(from:)) ?? ""
+        }
+        let evidence = IdentityEvidence(
+            cloudIdentifier: cloudIdentifier.isEmpty ? nil : cloudIdentifier,
+            contentFingerprint: fingerprint?.isEmpty == false ? fingerprint : nil,
+            pixelWidth: width,
+            pixelHeight: height
+        )
+        let persistedFingerprint = fingerprint ?? ""
+        if let identity {
+            var dirty = false
+            if !cloudIdentifier.isEmpty, identity.cloudIdentifier != cloudIdentifier {
+                identity.cloudIdentifier = cloudIdentifier
+                dirty = true
+            }
+            if identity.contentFingerprint.isEmpty, !persistedFingerprint.isEmpty {
+                identity.contentFingerprint = persistedFingerprint
+                dirty = true
+            }
+            if identity.pixelWidth == 0, width > 0 {
+                identity.pixelWidth = width
+                dirty = true
+            }
+            if identity.pixelHeight == 0, height > 0 {
+                identity.pixelHeight = height
+                dirty = true
+            }
+            if dirty { try context.save() }
+        } else {
+            context.insert(PhotoIdentityRecord(
+                assetID: asset.id,
+                cloudIdentifier: cloudIdentifier,
+                contentFingerprint: persistedFingerprint,
+                pixelWidth: width,
+                pixelHeight: height
+            ))
+            try context.save()
+        }
+        return SyncIdentityKey.recordKey(for: evidence) == nil ? nil : evidence
+    }
+
+    private static func cloudIdentifierString(from identifier: PHCloudIdentifier) -> String {
+        if #available(iOS 18.2, macOS 15.2, *) {
+            return identifier.archivalStringValue
+        }
+        return identifier.stringValue
+    }
+
+    public func recordGroupReview(memberLocalIdentifiers: [String], keeperLocalIdentifier: String) throws {
+        guard let syncRepository,
+              let keeper = try photoAsset(localIdentifier: keeperLocalIdentifier),
+              let keeperEvidence = try identityEvidence(for: keeper) else { return }
+        let memberKeys = try memberLocalIdentifiers.compactMap { identifier -> String? in
+            guard let asset = try photoAsset(localIdentifier: identifier),
+                  let evidence = try identityEvidence(for: asset) else { return nil }
+            return SyncIdentityKey.recordKey(for: evidence)
+        }.sorted()
+        guard memberKeys.count == memberLocalIdentifiers.count else { return }
+        try syncRepository.upsertGroupReview(memberFingerprint: memberKeys.joined(separator: "|"), keeper: keeperEvidence)
     }
 
     public func recordSuccessfulDeletion(
@@ -271,7 +355,8 @@ public final class MetadataRepository {
     }
 
     public func clearExactHashes(exceptLocalIdentifiers identifiers: Set<String>) throws {
-        for record in try allPhotoAssets() where !identifiers.contains(record.localIdentifier) {
+        for record in try allPhotoAssets()
+        where !record.localIdentifier.hasPrefix("folder:") && !identifiers.contains(record.localIdentifier) {
             record.exactHash = ""
             record.exactHashVersion = 0
         }
@@ -330,7 +415,7 @@ public final class MetadataRepository {
             record.pixelWidth = pixelWidth
             record.pixelHeight = pixelHeight
             record.mediaKindRaw = mediaKind
-            record.cleanupLaneRaw = cleanupLane
+            record.cleanupLaneRaw = mergeCleanupLane(existing: record.cleanupLaneRaw, incoming: cleanupLane)
             record.isSystemFavorite = isSystemFavorite
             record.isHidden = isHidden
             record.hasUserAdjustments = hasUserAdjustments
@@ -375,13 +460,25 @@ public final class MetadataRepository {
             )
             context.insert(record)
         }
+        let assetID = record.id
+        let identity = try context.fetch(FetchDescriptor<PhotoIdentityRecord>(predicate: #Predicate { $0.assetID == assetID })).first
+        let identityRecord = identity ?? PhotoIdentityRecord(assetID: record.id)
+        if identity == nil { context.insert(identityRecord) }
+        // Never wipe a known fingerprint with an empty exactHash (e.g. after clearAnalysis).
+        if !record.exactHash.isEmpty {
+            identityRecord.contentFingerprint = record.exactHash
+        }
+        if record.pixelWidth > 0 { identityRecord.pixelWidth = record.pixelWidth }
+        if record.pixelHeight > 0 { identityRecord.pixelHeight = record.pixelHeight }
         try context.save()
         return record
     }
 
     public func recordExactDuplicateGroups() throws {
         let records = try allPhotoAssets()
-        let grouped = Dictionary(grouping: records.filter { !$0.exactHash.isEmpty && $0.exactHashVersion == 1 }, by: \.exactHash)
+        let grouped = Dictionary(grouping: records.filter {
+            !$0.localIdentifier.hasPrefix("folder:") && !$0.exactHash.isEmpty && $0.exactHashVersion == 1
+        }, by: \.exactHash)
         let existingGroups = try allDuplicateGroups().filter { $0.kindRaw == SuggestionKind.exactDuplicate.rawValue }
         let existingByFingerprint = Dictionary(uniqueKeysWithValues: existingGroups.map { ($0.memberFingerprint, $0) })
 
@@ -441,6 +538,8 @@ public final class MetadataRepository {
             SuggestionKind.softFocus.rawValue,
             SuggestionKind.exposure.rawValue,
             SuggestionKind.screenshot.rawValue,
+            SuggestionKind.burstPick.rawValue,
+            SuggestionKind.documentOrganization.rawValue,
         ]
         let assets = try allPhotoAssets()
         let assetByIdentifier = Dictionary(uniqueKeysWithValues: assets.map { ($0.localIdentifier, $0) })
@@ -500,11 +599,67 @@ public final class MetadataRepository {
         try context.save()
     }
 
+    func promoteDocumentFindings(_ promotions: [DocumentPromotion]) throws {
+        guard !promotions.isEmpty else { return }
+        let assets = try allPhotoAssets()
+        let assetsByIdentifier = Dictionary(uniqueKeysWithValues: assets.map { ($0.localIdentifier, $0) })
+        let documentKind = SuggestionKind.documentOrganization.rawValue
+        let qualityKind = SuggestionKind.captureQuality.rawValue
+
+        for promotion in promotions {
+            let asset = promotion.asset
+            let record: PhotoAssetRecord
+            if let existing = assetsByIdentifier[asset.localIdentifier] {
+                record = existing
+            } else {
+                record = PhotoAssetRecord(
+                    localIdentifier: asset.localIdentifier,
+                    creationDate: asset.creationDate,
+                    sourceModificationDate: asset.modificationDate,
+                    pixelWidth: asset.pixelWidth,
+                    pixelHeight: asset.pixelHeight,
+                    mediaKindRaw: promotion.kind.rawValue,
+                    cleanupLaneRaw: CleanupLane.documents.rawValue,
+                    isSystemFavorite: asset.isFavorite,
+                    isHidden: asset.isHidden,
+                    hasUserAdjustments: asset.hasAdjustments
+                )
+                context.insert(record)
+            }
+            if record.cleanupLaneRaw != CleanupLane.screenshots.rawValue {
+                record.cleanupLaneRaw = CleanupLane.documents.rawValue
+            }
+            if let aestheticsScore = promotion.aestheticsScore {
+                record.aestheticsScore = aestheticsScore
+            }
+            let assetID = record.id
+            for stale in try context.fetch(FetchDescriptor<SuggestionRecord>(predicate: #Predicate {
+                $0.assetID == assetID && $0.kindRaw == qualityKind
+            })) {
+                context.delete(stale)
+            }
+            let existingDocs = try context.fetch(FetchDescriptor<SuggestionRecord>(predicate: #Predicate {
+                $0.assetID == assetID && $0.kindRaw == documentKind
+            }))
+            if existingDocs.isEmpty {
+                context.insert(SuggestionRecord(
+                    assetID: record.id,
+                    kindRaw: documentKind,
+                    reason: "文档或白底文字页，已放入文档整理",
+                    confidence: 0.9,
+                    analysisVersion: 1
+                ))
+            }
+        }
+        try context.save()
+    }
+
     func replaceCaptureQualityFindings(_ findings: [CaptureQualityFinding], preserving deferredIDs: Set<String>) throws {
         let assets = try allPhotoAssets()
         let assetsByIdentifier = Dictionary(uniqueKeysWithValues: assets.map { ($0.localIdentifier, $0) })
         let deferredAssetIDs = Set(deferredIDs.compactMap { assetsByIdentifier[$0]?.id })
         let kind = SuggestionKind.captureQuality.rawValue
+        // Document suggestions/lane are owned by visual analysis — never delete or rewrite them here.
         let descriptor = FetchDescriptor<SuggestionRecord>(predicate: #Predicate { $0.kindRaw == kind })
         let previousFindings = try context.fetch(descriptor)
 
@@ -559,13 +714,19 @@ public final class MetadataRepository {
             )
         }
         try context.save()
+        if let asset = try context.fetch(FetchDescriptor<PhotoAssetRecord>()).first(where: { $0.id == assetID }),
+           let evidence = try identityEvidence(for: asset) {
+            try syncRepository?.upsertDecision(evidence: evidence, intent: intent, note: note)
+        }
     }
 
     public func clearDecision(assetID: UUID) throws {
+        let asset = try context.fetch(FetchDescriptor<PhotoAssetRecord>()).first(where: { $0.id == assetID })
         if let existing = try decision(for: assetID) {
             context.delete(existing)
             try context.save()
         }
+        if let asset, let evidence = try identityEvidence(for: asset) { try syncRepository?.deleteDecision(evidence: evidence) }
     }
 
     public func clearDecision(localIdentifier: String) throws {

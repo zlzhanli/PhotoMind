@@ -8,6 +8,173 @@ import Testing
     #expect(CaptureQualityPolicy.evaluate(scene: scene, pixels: pixels).isEmpty)
 }
 
+@Test func brightWhiteTextPageIsDocumentAndHasNoQualityFinding() {
+    let scene = SceneSignals(labels: [], textCoverage: 0.05, fullFrameMean: 245)
+    let pixels = pixelSignals(fullBright: 0.72, subjectBright: 0.72)
+    #expect(isDocumentCapture(
+        scene: classifyScene(scene),
+        textCoverage: scene.textCoverage,
+        subjectBrightClipping: pixels.subject.brightClipping,
+        fullFrameBrightClipping: pixels.fullFrame.brightClipping,
+        hasFace: false,
+        fullFrameMean: scene.fullFrameMean
+    ))
+    #expect(shouldPromoteToDocumentsLane(
+        classifiedLane: .library,
+        labels: [],
+        textCoverage: scene.textCoverage,
+        brightClipping: pixels.subject.brightClipping,
+        fullFrameMean: scene.fullFrameMean,
+        hasFace: false,
+        aestheticsIsUtility: nil
+    ))
+    #expect(CaptureQualityPolicy.evaluate(scene: scene, pixels: pixels).isEmpty)
+}
+
+@Test func nearBlankSlidePromotesEvenWithWeakOCR() {
+    // Markdown / skill-card captures often under-report OCR on small thumbnails.
+    #expect(shouldPromoteToDocumentsLane(
+        classifiedLane: .library,
+        labels: [],
+        textCoverage: 0.002,
+        brightClipping: 0.63,
+        fullFrameMean: 240,
+        hasFace: false,
+        aestheticsIsUtility: nil
+    ))
+}
+
+@Test func sixtyThreePercentWhiteSlideWithWeakOCRPromotes() {
+    // Matches the skill-card false-negative that stayed in capture-quality.
+    #expect(shouldPromoteToDocumentsLane(
+        classifiedLane: .library,
+        labels: [],
+        textCoverage: 0.003,
+        brightClipping: 0.63,
+        fullFrameMean: 238,
+        hasFace: false,
+        aestheticsIsUtility: nil
+    ))
+}
+
+@Test func overexposedScenicWithTinyOSDIsNotDocumentLane() {
+    let scene = SceneSignals(labels: [], textCoverage: 0.008, fullFrameMean: 210)
+    let pixels = pixelSignals(fullBright: 0.72, subjectBright: 0.72)
+    #expect(shouldPromoteToDocumentsLane(
+        classifiedLane: .library,
+        labels: [],
+        textCoverage: scene.textCoverage,
+        brightClipping: pixels.subject.brightClipping,
+        fullFrameMean: scene.fullFrameMean,
+        hasFace: false,
+        aestheticsIsUtility: nil
+    ) == false)
+}
+
+@Test func darkNightLandscapeIsNeverDocumentLane() {
+    // City-light speculars must not route dusk water shots into documents.
+    #expect(shouldPromoteToDocumentsLane(
+        classifiedLane: .library,
+        labels: ["document"],
+        textCoverage: 0.05,
+        brightClipping: 0.25,
+        fullFrameMean: 48,
+        hasFace: false,
+        aestheticsIsUtility: true,
+        darkClipping: 0.55
+    ) == false)
+    #expect(shouldPromoteToDocumentsLane(
+        classifiedLane: .library,
+        labels: [],
+        textCoverage: 0.02,
+        brightClipping: 0.3,
+        fullFrameMean: 55,
+        hasFace: false,
+        aestheticsIsUtility: nil,
+        darkClipping: 0.5
+    ) == false)
+}
+
+@Test func weakDocumentLabelOnScenicIsNotDocumentLane() {
+    // Outdoor photos often get a low-confidence Vision "document" tag.
+    #expect(shouldPromoteToDocumentsLane(
+        classifiedLane: .library,
+        labels: ["document"],
+        textCoverage: 0.01,
+        brightClipping: 0.22,
+        fullFrameMean: 165,
+        hasFace: false,
+        aestheticsIsUtility: nil
+    ) == false)
+    #expect(shouldPromoteToDocumentsLane(
+        classifiedLane: .library,
+        labels: ["document"],
+        textCoverage: 0.02,
+        brightClipping: 0.35,
+        fullFrameMean: 190,
+        hasFace: false,
+        aestheticsIsUtility: true
+    ) == false)
+}
+
+@Test func notebookWithDocumentLabelAndOCRPromotes() {
+    #expect(shouldPromoteToDocumentsLane(
+        classifiedLane: .library,
+        labels: ["document"],
+        textCoverage: 0.08,
+        brightClipping: 0.32,
+        fullFrameMean: 205,
+        hasFace: false,
+        aestheticsIsUtility: nil
+    ))
+}
+
+@Test func faceBlocksBrightPageDocumentPromotion() {
+    #expect(shouldPromoteToDocumentsLane(
+        classifiedLane: .library,
+        labels: [],
+        textCoverage: 0.05,
+        brightClipping: 0.72,
+        fullFrameMean: 245,
+        hasFace: true,
+        aestheticsIsUtility: nil
+    ) == false)
+    #expect(shouldPromoteToDocumentsLane(
+        classifiedLane: .library,
+        labels: ["document"],
+        textCoverage: 0.1,
+        brightClipping: 0.5,
+        fullFrameMean: 210,
+        hasFace: true,
+        aestheticsIsUtility: true
+    ) == false)
+}
+
+@Test func screenshotLaneIsNotPromotedToDocuments() {
+    #expect(shouldPromoteToDocumentsLane(
+        classifiedLane: .screenshots,
+        labels: ["document"],
+        textCoverage: 0.2,
+        brightClipping: 0.8,
+        fullFrameMean: 240,
+        hasFace: false,
+        aestheticsIsUtility: true
+    ) == false)
+    #expect(effectiveCleanupLane(classified: .screenshots, promoteToDocuments: true) == .screenshots)
+}
+
+@Test func laptopLabelAloneDoesNotPromoteToDocumentsLane() {
+    #expect(shouldPromoteToDocumentsLane(
+        classifiedLane: .library,
+        labels: ["laptop"],
+        textCoverage: 0.01,
+        brightClipping: 0.2,
+        fullFrameMean: 120,
+        hasFace: false,
+        aestheticsIsUtility: nil
+    ) == false)
+}
+
 @Test func textCoverageSuppressesUtilityImageWarnings() {
     let scene = SceneSignals(labels: [], textCoverage: 0.05, fullFrameMean: 220)
     let pixels = pixelSignals(fullBright: 0.74, subjectBright: 0.74)

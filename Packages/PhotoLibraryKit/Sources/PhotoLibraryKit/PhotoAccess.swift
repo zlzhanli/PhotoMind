@@ -10,7 +10,7 @@ public enum PhotoAccessState: Equatable, Sendable {
 
 public enum PhotoAccessCopy {
     public static let purpose = "PhotoMind 只在这台设备上读取照片，用来找出可以清理的内容。照片不会上传。"
-    public static let livePhotoNote = "iPhone 和 Mac 都会整理 Live Photo。连拍、RAW、动图和普通视频会标成暂不支持，不会被当成废片。"
+    public static let livePhotoNote = "Live Photo、连拍、RAW 和动图都参与静图分析。RAW 使用本机可读取的预览，动图使用代表帧。普通视频可在「视频」中手动整理。"
     public static let limitedNote = "你现在只授权了一部分照片。PhotoMind 只会整理这部分。"
 
     public static func statusLine(_ state: PhotoAccessState) -> String {

@@ -22,13 +22,14 @@ import Testing
     #expect(classify(facts) == .analyze(kind: .livePhoto, lane: .screenshots))
 }
 
-@Test func burstWinsOverLivePhoto() {
+@Test func burstLivePhotoRemainsAnalyzable() {
     let facts = MediaFacts(mediaType: .image, traits: [.livePhoto], isBurst: true)
-    #expect(classify(facts) == .skip(.burst))
+    #expect(classify(facts) == .analyze(kind: .livePhoto, lane: .library))
 }
 
-@Test func rawAndVideoAreSkippedWithoutBeingCalledJunk() {
-    #expect(classify(MediaFacts(mediaType: .image, hasRawResource: true)) == .skip(.raw))
+@Test func rawAndAnimationAreAnalyzedWhileVideoIsSkipped() {
+    #expect(classify(MediaFacts(mediaType: .image, hasRawResource: true)) == .analyze(kind: .raw, lane: .library))
+    #expect(classify(MediaFacts(mediaType: .image, traits: [.animation])) == .analyze(kind: .animation, lane: .library))
     #expect(classify(MediaFacts(mediaType: .video)) == .skip(.video))
     #expect(SkipReason.video.title == "暂不支持分析视频")
     #expect(SkipReason.burst.title == "暂不支持分析连拍")
@@ -139,6 +140,35 @@ import Testing
     #expect(isBurstPhoto(representsBurst: true, burstIdentifier: nil))
     #expect(!isBurstPhoto(representsBurst: false, burstIdentifier: nil))
     #expect(!isBurstPhoto(representsBurst: false, burstIdentifier: ""))
+}
+
+@Test func burstPickGroupsSameIdentifierTogether() {
+    let groups = burstPickGroups(members: [
+        (burstIdentifier: "b1", localIdentifier: "a"),
+        (burstIdentifier: "b1", localIdentifier: "b"),
+        (burstIdentifier: "b2", localIdentifier: "c"),
+        (burstIdentifier: "b2", localIdentifier: "d"),
+        (burstIdentifier: "b2", localIdentifier: "e"),
+    ])
+    #expect(groups == [["a", "b"], ["c", "d", "e"]])
+}
+
+@Test func burstPickIgnoresSingletonAndEmptyIdentifier() {
+    let groups = burstPickGroups(members: [
+        (burstIdentifier: "solo", localIdentifier: "only"),
+        (burstIdentifier: "", localIdentifier: "empty"),
+        (burstIdentifier: "pair", localIdentifier: "x"),
+        (burstIdentifier: "pair", localIdentifier: "y"),
+    ])
+    #expect(groups == [["x", "y"]])
+}
+
+@Test func mergeCleanupLaneKeepsDocumentsOverLibrary() {
+    #expect(mergeCleanupLane(existing: CleanupLane.documents.rawValue, incoming: CleanupLane.library.rawValue)
+            == CleanupLane.documents.rawValue)
+    #expect(mergeCleanupLane(existing: CleanupLane.library.rawValue, incoming: CleanupLane.documents.rawValue)
+            == CleanupLane.documents.rawValue)
+    #expect(effectiveCleanupLane(classified: .library, promoteToDocuments: true) == .documents)
 }
 
 @Test func reviewLabelsExplainKeeperVersusWeakerShot() {

@@ -25,6 +25,8 @@ struct PhotoMindApp: App {
                 )
                 .modelContainer(stores.metadata)
                 .environment(\.deviceLocalContainer, stores.deviceLocal)
+                .environment(\.syncContainer, stores.sync)
+                .environment(\.syncAvailabilityMessage, stores.syncAvailabilityMessage)
             case .failure(let error):
                 Text("本地数据库打不开：\(error.localizedDescription)")
                     .padding()

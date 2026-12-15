@@ -15,6 +15,8 @@ public enum SuggestionKind: String, Codable, Sendable {
     case exposure
     case screenshot
     case captureQuality
+    case burstPick
+    case documentOrganization
 }
 
 public enum ScanTaskStatus: String, Codable, Sendable {
@@ -28,6 +30,7 @@ public enum ScanTaskStatus: String, Codable, Sendable {
 public enum FilmQueueMode: String, CaseIterable, Identifiable, Sendable {
     case groups
     case captureQuality
+    case documents
 
     public var id: String { rawValue }
 }
@@ -35,21 +38,34 @@ public enum FilmQueueMode: String, CaseIterable, Identifiable, Sendable {
 public struct ScanSummary: Equatable, Sendable {
     public let duplicateGroupCount: Int
     public let similarGroupCount: Int
+    public let burstPickGroupCount: Int
     public let captureQualityCount: Int
+    public let documentCount: Int
     public let unsupportedCount: Int?
 
-    public init(duplicateGroupCount: Int, similarGroupCount: Int, captureQualityCount: Int, unsupportedCount: Int? = nil) {
+    public init(
+        duplicateGroupCount: Int,
+        similarGroupCount: Int,
+        burstPickGroupCount: Int = 0,
+        captureQualityCount: Int,
+        documentCount: Int = 0,
+        unsupportedCount: Int? = nil
+    ) {
         self.duplicateGroupCount = duplicateGroupCount
         self.similarGroupCount = similarGroupCount
+        self.burstPickGroupCount = burstPickGroupCount
         self.captureQualityCount = captureQualityCount
+        self.documentCount = documentCount
         self.unsupportedCount = unsupportedCount
     }
 
-    public init(groupTitles: [String], captureQualityCount: Int, unsupportedCount: Int? = nil) {
+    public init(groupTitles: [String], captureQualityCount: Int, documentCount: Int = 0, unsupportedCount: Int? = nil) {
         self.init(
             duplicateGroupCount: groupTitles.filter { $0.hasPrefix("完全重复") }.count,
-            similarGroupCount: groupTitles.filter { !$0.hasPrefix("完全重复") }.count,
+            similarGroupCount: groupTitles.filter { $0.hasPrefix("相似照片") }.count,
+            burstPickGroupCount: groupTitles.filter { $0.hasPrefix("连拍优选") }.count,
             captureQualityCount: captureQualityCount,
+            documentCount: documentCount,
             unsupportedCount: unsupportedCount
         )
     }
