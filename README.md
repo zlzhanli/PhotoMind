@@ -2,7 +2,7 @@
 
 iPhone、iPad 和 Mac 上的本地照片清理工具。照片留在照片 App 里，PhotoMind 只保存分析结果和你的决定。
 
-当前已实现只读照片网格、精确与相似照片扫描、质量建议，以及仅针对暧昧候选的本机 Vision 复核和人物近照破平局。iPhone、iPad 与 Mac 使用底片式审核页，可逐组选择保留项、检查删除清单、浏览整卷照片，并管理 PhotoMind 收藏和用户标签。普通视频可手动加入确认，删除按项执行。扫描仅读取设备本地缩略图，分析建议不会自动删除照片。连拍仍暂不分析。规则见 [Docs/DECISIONS.md](Docs/DECISIONS.md)，阶段计划见 [Docs/ROADMAP.md](Docs/ROADMAP.md)。
+当前已实现只读照片网格、精确与相似照片扫描、质量建议、文档整理分流，以及仅针对暧昧候选的本机 Vision 复核和人物近照破平局。iPhone、iPad 与 Mac 使用底片式审核页（底片 / 确认 / 相册），可逐组选择保留项、检查删除清单、浏览整卷照片，并管理 PhotoMind 收藏和用户标签。静图、Live Photo、RAW、动图和连拍帧进入本地分析；普通视频可手动加入确认，删除按项执行。macOS 还可扫描本地文件夹（不导入 Photos）。扫描仅读取设备本地缩略图，分析建议不会自动删除照片。规则见 [Docs/DECISIONS.md](Docs/DECISIONS.md)，阶段计划见 [Docs/ROADMAP.md](Docs/ROADMAP.md)。
 
 ## 打开
 
@@ -21,9 +21,10 @@ swift test --package-path Packages/PhotoLibraryKit
 swift test --package-path Packages/PhotoDataKit
 ```
 
-## 第一版范围
+## 当前范围
 
-- 静图和 Live Photo 会进入整理。截图单独成组。
-- 连拍、RAW、动图和普通视频显示为暂不支持，不会被自动建议删除。
-- 删除要再次确认，并进入照片 App 的「最近删除」。照片图库的 iCloud 同步交给照片 App。
-- 从相机、大疆、DJI Pocket 或影石拷到 Mac 的文件夹，留到后续版本。
+- 静图、Live Photo、RAW、动图与连拍帧会进入整理；截图单独成组；白底文字页 / 文档进独立「文档整理」队列。
+- 普通视频与音频只展示，不自动分析或建议删除；可手动加入确认清单。
+- 删除要再次确认：Photos 资源进入「最近删除」，文件夹资源进入系统废纸篓。照片图库的 iCloud 同步交给照片 App。
+- macOS 可通过本地文件夹扫描整理拷贝过来的素材；文件夹素材不导入 Photos，也不进入 CloudKit。
+- 个人开发账号默认关闭 CloudKit 应用同步；付费 Team 配好容器后再开启。
