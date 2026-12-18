@@ -39,3 +39,7 @@ Secrets.xcconfig
 # Archives & exports
 *.xcarchive
 ExportOptions.plist
+
+# Local packaging outputs
+build/
+dist/
